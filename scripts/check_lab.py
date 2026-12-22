@@ -67,12 +67,12 @@ def request(method,path,body=None,**extra):
     return result.status,data
 try:
     with patch('lab.connected',return_value=True):
-        assert json.loads(request('GET','/lab/status')[1])['version']==5
+        assert json.loads(request('GET','/lab/status')[1])['version']==6
         for name in lab.ASSETS:
             assert request('GET','/'+name)[0]==200
-        for path in ['/.local/v5-example.json','/.local/v4-example.json','/.local/example.json','/.env','/../scripts/lab.py','/scripts/export_pdf.py']:
+        for path in ['/.local/v6-example.json','/.local/v5-example.json','/.local/v4-example.json','/.local/example.json','/.env','/../scripts/lab.py','/scripts/export_pdf.py']:
             assert request('GET',path)[0]==404
-    for name in ('case5','case4','expand','scenarios','simulate','reproduce'):
+    for name in ('case6','case5','case4','expand','scenarios','simulate','reproduce'):
         assert request('POST','/lab/'+name,{'test':1},**{'X-Lab-Session':'bad'})[0]==403
     assert 'paired' in json.loads(request('POST','/lab/scenarios',{'test':1})[1])
     with patch('expand.expand',return_value={'papers':[]}) as search:
@@ -95,4 +95,4 @@ finally:
     server.shutdown()
     server.server_close()
     worker.join()
-print('V5 HTTP session, private storage boundaries and PDF export contract passed.')
+print('V6 HTTP session, private storage boundaries and PDF export contract passed.')

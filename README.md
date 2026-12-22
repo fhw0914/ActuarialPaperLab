@@ -2,6 +2,21 @@
 
 [打开网站](https://fhw0914.github.io/ActuarialPaperLab/) · [四刊文库](https://fhw0914.github.io/ActuarialPaperLab/#library) · [选题探索](https://fhw0914.github.io/ActuarialPaperLab/#ideas) · [论文写作](https://fhw0914.github.io/ActuarialPaperLab/#write) · [论文评阅](https://fhw0914.github.io/ActuarialPaperLab/#review)
 
+## V6.0 四刊模拟会审
+
+在稿件编辑器中点击“四刊会审”。可导入自己的手稿，也可接续已完成的深度研究。仅在本机启用 ChatGPT 后才可开始模型评阅。每轮按以下四个侧重点，用独立会话阅读同一份正文和已关联证据。
+
+| 模拟视角 | 重点 |
+| --- | --- |
+| ASTIN Bulletin | 精算动机、合同机制和贡献 |
+| Insurance: Mathematics and Economics | 推导、证明和最优性 |
+| Scandinavian Actuarial Journal | 正则性、极端情形和反例 |
+| North American Actuarial Journal | 数值复现与实务解释 |
+
+四次请求依次执行，每份结果单独保存。中断后可从相同稿件与证据继续，正文或证据改动后改用新一轮。可将与原稿逐字匹配的意见带入修订清单，编辑后再评，或导出各轮记录。会话由同一模型服务模拟，不代表期刊，也无法证明首创或保证录用。每次评阅都会向 OpenAI 发送正文和关联的证据摘要，消耗本机 Codex 登录账号的额度。
+
+研究案例仅在生成它的设备上可用。已存有 V6 案例时，打开本机深度研究页，选择“V6 四刊会审与定稿”即可查看各轮稿件、近邻核查和会审意见。公开仓库不包含私人论文、审稿记录、授权数据或第三方全文。
+
 ## V5.0 多轮查新与完整论文
 
 [打开本机研究页](http://127.0.0.1:8773/#research) · [在线入口](https://fhw0914.github.io/ActuarialPaperLab/#research) · [手动选文与上传](http://127.0.0.1:8773/#research/manual)
@@ -64,6 +79,7 @@ node scripts/theorem-test.mjs
 node scripts/numerical-test.mjs
 node scripts/frontier-test.mjs
 node scripts/evolution-test.mjs
+node scripts/panel-test.mjs
 node scripts/pipeline-test.mjs
 node scripts/latex-test.mjs --compile
 python3 scripts/check_lab.py

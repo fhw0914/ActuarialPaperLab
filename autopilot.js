@@ -255,6 +255,7 @@ export function autopilot(ui){
   }
   function examplesNav(){
     const cases=[
+      [ui.case6,'case6','V6 四刊会审与定稿'],
       [ui.case5,'case5','V5 查新与反方核验'],
       [ui.case4,'case4','V4 证明对照与模拟'],
       [ui.caseReady,'case','V3 互助池评改'],

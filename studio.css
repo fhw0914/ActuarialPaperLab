@@ -82,3 +82,16 @@ nav{gap:clamp(20px,2.35vw,38px)}
 .demoLaunch{border-top:1px solid var(--line);padding-top:18px;margin-top:19px}
 .demoLaunch small{display:block;margin:5px 0 10px}
 @media print{.citation{color:inherit;text-decoration:none}}
+
+/* Independent referee reports */
+.referees {line-height:1.75;overflow-wrap:anywhere}
+.seats {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,275px),1fr));gap:14px;margin:16px 0}
+.seat {min-width:0;border:1px solid var(--line,#d3ddd8);padding:16px;border-radius:12px;background:var(--paper,#fcfdfb)}
+.seat strong {font-size:14px}
+.seat p,.referees details p {font-size:14px;margin:8px 0}
+.seat blockquote {font:14px/1.55 Georgia,serif;margin:8px 0;padding:8px 12px;border-left:2px solid #638376}
+.referees details summary {cursor:pointer;padding:6px 0;font-weight:600}
+.referees details+details {border-top:1px solid #dae4df}
+.panelGlance {padding-bottom:18px;border-bottom:1px solid #dae4df;margin-bottom:18px}
+.panelGlance .line {margin:9px 0;font-size:13px}
+.panelGlance .tag {margin-right:5px}
