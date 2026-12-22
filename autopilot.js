@@ -1,7 +1,8 @@
 import {writingPlan} from './guide.js'
 import {previewBlock,simulationBlock} from './numerical.js'
 import {starter} from './starter.js'
-import {innovationReport as exportAssessment,accountForCall,usageRows} from './workspace.js'
+import {innovationReport as exportAssessment,accountForCall,usageRows,anchorStatus} from './workspace.js'
+import {anchorDois,externalRecords} from './frontier.js'
 import {phases,createJob,runPipeline,continueToDraft,priorObjection} from './pipeline.js'
 import {addSupplements,labelReferences,literatureGap} from './journal.js'
 import {journals,fmt} from './library.js'
@@ -128,9 +129,15 @@ export function autopilot(ui){
     if(running)return
     const topic=$('#direction')?.value.trim()||''
     if(!resume&&!topic){editTopic('');return ui.toast('请先填写研究方向。')}
+    const selection=$('#topicSelection')
+    const anchors=resume?[]:anchorDois(Array.from(selection?.querySelectorAll('input:checked')||[],x=>x.value).filter(d=>lookup.has(d)))
+    const ideaTitle=selection?.dataset.idea||''
+    if(anchors.length>Number($('#flowLimit')?.value))return ui.toast('请提高每轮精读目标，或减少优先对照的论文。')
     if(!local){
       // Fragments stay in the browser. Opening a link never starts a paid task.
       const settings=new URLSearchParams({topic,limit:$('#flowLimit').value,stage:$('#goal').value,numerical:$('#flowNumerical').value,journal:$('#flowJournal').value,cycles:$('#flowCycles').value,format:$('#paperFormat').value})
+      if(ideaTitle)settings.set('idea',ideaTitle)
+      for(const doi of anchors)settings.append('ref',doi)
       window.location.href=localURL+'/#research/'+encodeURIComponent(settings.toString())
       return
     }
@@ -139,8 +146,9 @@ export function autopilot(ui){
     let job
     if(!resume){
       job=createJob(topic,Number($('#flowLimit').value),0,$('#flowJournal').value,Number($('#flowCycles').value),{
-        numerical:$('#flowNumerical').value==='1',stopAfterAssessment:$('#goal').value==='assess'
+        numerical:$('#flowNumerical').value==='1',stopAfterAssessment:$('#goal').value==='assess',anchors,ideaTitle
       })
+      job.external=externalRecords(anchors.map(d=>lookup.get(d)).filter(p=>p?.journal==='EXT'))
       job.journalLength=$('#paperFormat').value==='long'
       const box=$('#priorObjection')
       if(box?.checked){
@@ -307,6 +315,8 @@ export function autopilot(ui){
     const compact=slot==='live'
     const current=direction||entry.topic
     return `<div class="flowStudy">
+      ${entry.ideaTitle?`<p>所选方向 · ${e(entry.ideaTitle)}</p>`:''}
+      ${entry.anchors?.length?`<details class="topicChecks"><summary>首轮优先对照 · ${entry.anchors.length} 篇</summary>${anchorStatus(entry,lookup,shelf).map(x=>`<p>${e(x.title)}<small>${e(x.status)}</small></p>`).join('')}</details>`:''}
       ${note?`<p class="tip">${e(note)}</p>`:''}
       ${!compact&&(history.length||entry.critique)?`<div class="studyOrigin">
         <b>第 ${history.length+1} 轮查新</b>${current?`<p>${e(current)}</p>`:''}
@@ -467,7 +477,7 @@ export function autopilot(ui){
         <button class="btn sm" data-do="quickPDF:${e(d.id)}">${icon('download',15)} PDF</button>
         <button class="btn sm" data-do="quickTex:${e(d.id)}">${icon('download',15)} LaTeX 源文件</button>
         ${d.study?.experiment?`<button class="btn sm" data-do="replicate:${e(d.id)}">模拟代码与数据</button>`:''}</div></div>`:''}
-      ${j.searchLog||j.history?.length||read.size||j.skipped?.length||j.assessment||j.critique?study({...j,nearby:unread.slice(0,15)},'live'):''}
+      ${j.ideaTitle||j.anchors?.length||j.searchLog||j.history?.length||read.size||j.skipped?.length||j.assessment||j.critique?study({...j,nearby:unread.slice(0,15)},'live'):''}
       ${unread.length>15&&!j.searchLog?`<details><summary>更多相关题录 · ${unread.length-15}</summary>${related(unread.slice(15))}</details>`:''}
 
     </section>`
@@ -525,18 +535,24 @@ export function autopilot(ui){
       const n=handoff?.has(name)?Number(handoff.get(name)):null
       return values.includes(n)?n:fallback
     }
-    const limit=number('limit',[2,3,4,5,6],3)
+    const ideaTitle=handoff?.get('idea')?.trim().slice(0,180)||''
+    const anchors=anchorDois(handoff?.getAll('ref'))
+    const limit=Math.max(anchors.length,number('limit',[2,3,4,5,6],3))
     const cycles=number('cycles',batchSizes,0)
     const journal=handoff?.get('journal')
     const stage=handoff?.get('stage')==='assess'?'assess':'draft'
     const numerical=handoff?.get('numerical')==='1'
     if(preset)queueMicrotask(()=>{if($('#direction')?.value===preset)preview(preset)})
     return `<div class="wrap inner studio taskPage autoPage">${top}
+      <div class="topicBanner"><div>${icon('lightbulb',20)}<div>${ideaTitle?`<b>已选方向 · ${e(ideaTitle)}</b><small>可继续修改研究问题。选择「先看理论创新报告」会在写稿前暂停。</small>`:'<b>还在考虑选题？</b><small>用下方的问题或参考论文，先比较几条可行的研究方向。</small>'}</div></div>
+        ${ideaTitle?'<a class="textLink" href="#ideas">返回比较方向</a>':button('brainstorm','选题探索 '+icon('arrow-right',16),'textLink')}</div>
       <section class="autoHero researchBox">${sketch}<div class="autoCopy">
         <label for="direction"><h2>你想研究什么问题？</h2></label>
         <p>可以只写一个方向，也可以补充模型、假设或想证明的结论。</p></div>
         <fieldset class="flowForm" id="flowForm">
           <textarea aria-label="研究方向" placeholder="例如，当死亡率改善存在群体差异时，统一的年金定价会怎样影响长寿风险分担？" id="direction" maxlength="600" rows="3">${e(preset)}</textarea>
+          ${ideaTitle||anchors.length?`<div id="topicSelection" data-idea="${e(ideaTitle)}">${anchors.length?`<b>首轮优先对照</b><small>仅取得全文并核对证据后，才会用于理论比较。</small>
+            ${anchors.map(d=>lookup.has(d)?`<label><input type="checkbox" value="${e(d)}" checked> ${e(lookup.get(d).title)}</label>`:`<small>未载入 ${e(d)}，请在选题探索中重新添加。</small>`).join('')}`:''}</div>`:''}
           ${prior?`<div class="previousCheck"><label><input type="checkbox" id="priorObjection" value="${e(prior.id)}" checked> 复核上轮异议</label>
             <details><summary>查看随本次评估提交的原题和异议</summary><p>${e(prior.topic)}</p><p>${e(prior.challenge)}</p></details>
             <small>新课题另存，重新检索、独立判断。取消勾选后仅提交新问题。</small></div>`:''}
@@ -579,6 +595,12 @@ export function autopilot(ui){
     if(!command)return
     if(command==='stop')return stopRun()
     if(running)return ui.toast('研究正在停止，请稍后重试。')
+    if(command==='brainstorm'){
+      const topic=$('#direction')?.value.trim()
+      const query=new URLSearchParams({topic:topic||''})
+      for(const el of $('#topicSelection')?.querySelectorAll('input:checked')||[])query.append('ref',el.value)
+      return ui.navigate('ideas',topic||query.has('ref')?query.toString():'')
+    }
     if(command.startsWith('remove:')){
       const r=ui.projects.get(command.slice(7))
       if(r)ui.pop('删除此研究记录？',`<p>将删除《${e(r.topic)}》的研究进度与查新记录，已成稿的论文仍保留在稿件列表中。</p><div class="actions">${button('confirm:'+r.id,'确认删除')+button('dismiss','取消')}</div>`)

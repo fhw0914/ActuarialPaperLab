@@ -1,4 +1,5 @@
 import {register} from './frontier.js'
+import {topicDesk} from './topics.js'
 import {autopilot} from './autopilot.js'
 import {readPages} from './import.js'
 import {readPaper,propose,writePaper} from './research.js'
@@ -10,7 +11,7 @@ const authHelp='https://help.openai.com/en/articles/11369540-using-codex-with-yo
 let session='',ready=false,example=false,caseReady=false,case4=false,case5=false,case6=false,case11=false,oa={},shelf=new Map(),papers=[],catalog,ui,db
 let query='',journal='',onlyOA=true,shown=7,chosen=[],seed='',proposals=[],paperSet=[],view='catalog',selection=''
 let stats={calls:0,inputs:0,outputs:0,cached:0,unknown:0}
-let active=null,flow
+let active=null,flow,topics
 const $=s=>document.querySelector(s)
 const txt=t=>String(t??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const b=(act,label,cls='btn sm')=>`<button type="button" data-lab="${txt(act)}" class="${cls}">${label}</button>`
@@ -393,6 +394,7 @@ export const studio={
   extracts:dois=>evidenceSources(dois).map(({paper,reading})=>({doi:paper.doi,title:paper.title,
     extracts:reading.evidence.map(({quote,page})=>({quote,page}))})),
   get online(){return ready},
+  ideas:arg=>topics.render(arg),
   study:x=>flow.study(x),
   clearStudy:id=>flow.forget(id),
   bundle:result=>post('reproduce',{result}),
@@ -421,12 +423,14 @@ export const studio={
       chosen=(state.chosen||[]).filter(d=>catalog.has(d));stats=state.stats||stats;seed=state.seed||''
       proposals=state.proposals||[];paperSet=state.paperSet||[];selection=state.selection||''
     }catch{}
-    flow=autopilot({...ui,papers,oa,shelf,localURL,local:isMacLab,ready:()=>ready,
+    const shared={...ui,papers,oa,shelf,localURL,local:isMacLab,ready:()=>ready,
       expand:(terms,seeds,signal)=>post('expand',{terms,seeds},signal),
       literature:(terms,dois,signal)=>post('literature',{terms,dois},signal),
       scenarios:signal=>post('scenarios',{},signal),simulate:(plan,signal)=>post('simulate',{plan},signal),
       register:rows=>register(rows,catalog,oa),
-      badge,info,example,caseReady,case4,case5,case6,case11,stop,update,retrieve,busy:()=>!!active,process:processTask})
+      badge,info,example,caseReady,case4,case5,case6,case11,stop,update,retrieve,busy:()=>!!active,process:processTask}
+    flow=autopilot(shared)
+    topics=topicDesk(shared)
     document.addEventListener('click',e=>{
       const target=e.target.closest('[data-lab]')
       if(!target)return

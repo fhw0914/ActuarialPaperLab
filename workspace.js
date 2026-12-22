@@ -178,8 +178,22 @@ export function usageRows(job){
     ...r,name:stages[stage]||'其他',seconds:Math.round(r.elapsed/1000),tokens:r.input+r.output
   }))
 }
+export function anchorStatus(job,lookup,shelf){
+  const first=job.history?.[0]||job
+  return (job.anchors||[]).map(doi=>{
+    const n=first.read?.findIndex(r=>r.doi===doi)??-1
+    const skipped=first.skipped?.find(s=>s.doi===doi)
+    const current=shelf?.get(doi)?.reading
+    const stale=shelf&&n>=0&&(!current||current.key!==first.read[n].key)
+    const status=n>=0?'已精读 · S'+(n+1)+(stale?'（原版已移除或替换）':''):skipped?'未核实 · '+skipped.reason:
+      first.searchLog?.unavailable?.includes(doi)?'未取得全文':'尚未核实'
+    return {doi,title:lookup.get(doi)?.title||job.external?.find(p=>p.doi===doi)?.title||doi,status}
+  })
+}
 export function innovationReport(job,lookup){
   const lines=['# 研究与理论创新评估',job.originalTopic||job.topic,'各项判断限于核对过的文献。未核得的全文及未证明的结论需另行确认。']
+  if(job.ideaTitle)lines.push('选题探索 · '+job.ideaTitle)
+  if(job.anchors?.length)lines.push('## 首轮优先对照',...anchorStatus(job,lookup).map(r=>r.title+' · '+r.status+' · https://doi.org/'+r.doi))
   if(job.prior)lines.push('## 调整前的问题与异议',job.prior.topic,job.prior.challenge)
   if(job.calls)lines.push('## 已记录的模型用量',job.calls+' 次返回，共 '+job.tokens+' tokens。输入包含缓存，取消或失败的请求可能不在统计内。')
   for(const r of usageRows(job))lines.push(r.name+' · '+r.calls+' 次 · 输入 '+r.input+'（缓存 '+r.cached+'），输出 '+r.output+' · '+r.seconds+' 秒'+(r.unmetered?' · '+r.unmetered+' 次无用量信息':''))

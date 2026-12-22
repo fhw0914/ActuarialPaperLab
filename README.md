@@ -1,6 +1,17 @@
 # ActuarialLab · 精算论文工作台
 
-[网站首页](https://fhw0914.github.io/ActuarialPaperLab/) · [研究写作](https://fhw0914.github.io/ActuarialPaperLab/#research) · [模拟审稿](https://fhw0914.github.io/ActuarialPaperLab/#review) · [四刊文库](https://fhw0914.github.io/ActuarialPaperLab/#library)
+[网站首页](https://fhw0914.github.io/ActuarialPaperLab/) · [选题探索](https://fhw0914.github.io/ActuarialPaperLab/#ideas) · [研究写作](https://fhw0914.github.io/ActuarialPaperLab/#research) · [模拟审稿](https://fhw0914.github.io/ActuarialPaperLab/#review) · [四刊文库](https://fhw0914.github.io/ActuarialPaperLab/#library)
+
+## V12.0 选题探索
+
+[打开本机选题探索](http://127.0.0.1:8773/#ideas) · [查看车险迟报示例](https://fhw0914.github.io/ActuarialPaperLab/#ideas/example)
+
+1. 写一个想法，或按题名、作者、DOI 选最多三篇参照论文。可以只给文章，也可以说明想借鉴的模型或方法。支持粘贴节选，导入 PDF、TeX、Markdown 或 TXT 会提取开头 3,500 字供核对。节选只作为线索。
+2. **快速探索**免费，按四刊题录匹配预设的研究设计。**用 GPT 深度探索**需要启动本机工作台，使用已登录的 ChatGPT 账号，单次探索最多两次模型请求。检索词与 DOI 会发送给 Crossref。模型处理问题、所选材料、匹配题录、可用摘要及已有的精读记录。证据不足时可能没有候选方案。
+3. 比较基准、可能的理论变化、方法、反例和重合风险。点击方向下的编号可查出处。示例用 8 篇论文的摘要比较 3 个问题，公开文件只保留题录和生成的比较内容。该轮有一项网络查询未完成。打开示例不调用模型。
+4. 选择方向后可以改写问题。确认后仅打开研究设置。首轮优先对照勾选的论文，无法取得或核实全文时保留未核实状态。默认在理论创新报告处暂停，继续写作需另行确认。已有明确题目时仍可直接进入研究写作。
+
+选题比较可导出 Markdown。切换方向会在当前页面分别保留编辑，关闭或刷新前请导出。公开版转本机时带入问题和参照 DOI，文件节选需在本机重新提供。研究设置中的问题和 DOI 会出现在浏览器地址片段，分享链接前请核对内容。
 
 ## V11.0 长稿复核与多轮模拟会审
 
@@ -140,6 +151,10 @@ tectonic --untrusted --outdir "$workdir" "$workdir/test.tex"
 ```sh
 node scripts/check.mjs
 node scripts/starter-test.mjs
+node scripts/ideas-test.mjs
+node scripts/ideation-test.mjs
+node scripts/topics-test.mjs
+node scripts/anchor-test.mjs
 node scripts/innovation-test.mjs
 node scripts/workspace-test.mjs
 node scripts/discovery-test.mjs

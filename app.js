@@ -40,13 +40,13 @@ function navigate(page,arg='',replace=false){
 }
 const labels={home:'首页',research:'研究写作',review:'模拟审稿',library:'四刊文库',ideas:'选题探索',write:'论文写作',docs:'我的工作',edit:'稿件编辑',example:'改稿示例'}
 function shell(){
-  const current=['edit','ideas','write'].includes(page)?'research':page
+  const current=['edit','write'].includes(page)?'research':page
   $('#header').innerHTML=`<div class="wrap topbar">
     <a class="brand" href="#home"><img src="assets/mark.svg" alt="" width="39" height="39"><span>Actuarial<em>Lab</em></span></a>
-    <nav id="nav">${['home','research','review','example','library'].map(k=>`<a href="#${k}" ${current===k?'aria-current="page"':''}>${labels[k]}</a>`).join('')}</nav>
+    <nav id="nav">${['home','ideas','research','review','example','library'].map(k=>`<a href="#${k}" ${current===k?'aria-current="page"':''}>${labels[k]}</a>`).join('')}</nav>
     <div class="tools">${btn('settings',icon('settings',20),'round','模型设置')}<span class="divider"></span>
     <a class="mydocs ${page==='docs'?'on':''}" href="#docs">${icon('folder-closed',18)} 我的工作</a>${btn('menu',icon('menu',23),'round mobileMenu','导航菜单')}</div></div>`
-  $('#footer').innerHTML=`<div class="wrap line foot"><span>ActuarialLab <small>v11.0</small></span><div>${btn('about','数据与使用说明','plain')}${link('https://github.com/fhw0914/ActuarialPaperLab','GitHub')}</div></div>`
+  $('#footer').innerHTML=`<div class="wrap line foot"><span>ActuarialLab <small>v12.0</small></span><div>${btn('about','数据与使用说明','plain')}${link('https://github.com/fhw0914/ActuarialPaperLab','GitHub')}</div></div>`
   document.title=labels[page]+' · ActuarialLab 精算论文工作台'
 }
 function card(k,i){
@@ -61,10 +61,10 @@ function home(){return `<div class="wrap launchHome evolutionHome">
     <div class="entryCopy">
       <div class="entryLabel">ACTUARIAL RESEARCH</div>
       <h1>精算论文工作台</h1>
-      <p>输入研究问题，检索精算四刊，核对理论贡献，撰写英文论文。已有手稿可直接送审，按意见逐轮修改。</p>
-      <div class="entryActions"><a href="#research" class="btn primary">研究写作 ${icon('arrow-right',17)}</a>
+      <p>从一个想法或几篇论文出发，检索精算四刊，比较可能的创新方向。选好题目后再写英文论文，也可以直接送审已有手稿。</p>
+      <div class="entryActions"><a href="#ideas" class="btn primary">选题探索 ${icon('arrow-right',17)}</a>
         <a href="#review" class="btn">${icon('file-search',17)} 模拟审稿</a>
-        <a href="#example" class="textLink">改稿示例 ${icon('arrow-up-right',15)}</a></div>
+        <a href="#research" class="textLink">研究写作 ${icon('arrow-up-right',15)}</a></div>
       <div class="entryNote">${studio.badge()}${studio.local?'':btn('usagePanel','本机连接说明','textLink')}</div>
       <p class="entryCost">预检、自查和示例免费。深度任务使用本机 ChatGPT 额度。</p>
     </div>
@@ -88,7 +88,7 @@ function home(){return `<div class="wrap launchHome evolutionHome">
   </section>
   <section class="howTo"><div class="line"><h2>如何完成一轮写作与评审</h2><a href="#write" class="textLink">导入已有手稿 ${icon('file-up',16)}</a></div>
     <ol>${[
-      ['查找最近研究','先用题名缩小范围，再核对全文中的模型、定理与证明，记录已有工作留下的问题。','research','查新与写作'],
+      ['比较选题','输入想法或选几篇参考论文。比较可改变的假设、可证明的结论和验证难点，再决定查新方向。','ideas','探索选题'],
       ['写出可核对的结论','先写模型和证明，再补算例、限制和引言。对照每节的写作指引，检查假设与证据。','research/outline','查看八节指引'],
       ['先自查，再送审','免费查看 18 个问题对应的原文线索。可指定重点，让选中的期刊席位各自给出意见。','review','设置审稿'],
       ['选择修改，保留版本','从报告中勾选有原文依据的意见，创建修订副本。逐条处理，比较版本，再决定是否复审。','docs','打开我的工作']
@@ -139,14 +139,14 @@ function paperDetail(doi){
   pop('文献详情',`<div class="meta">${journalTag(p.journal)} ${esc(j?.name||p.venue)} · ${p.date.slice(0,7)}</div>
     <h3 class="paperHeading">${esc(p.title)}</h3><p>${esc(p.authors.join(', '))}</p>
     ${studio.oa(doi)?`<p>${link(studio.oa(doi).url,'公开 PDF · '+esc(studio.oa(doi).source))} · ${esc(studio.oa(doi).version)}</p>`:'<p>未匹配到开放版本，可在本机导入已获取的 PDF。</p>'}<div class="doi">DOI &nbsp; ${link(doiLink(p),esc(p.doi))}</div>
-    <div class="actions"><a class="btn primary" href="${toHash('research',new URLSearchParams({topic:p.title,stage:'assess'}).toString())}">从这篇出发研究</a>${studio.entry(doi)}${j?btn('explore:'+doi,icon('lightbulb')+' 探索选题','btn primary'):''}${btn('cite:'+doi,icon('copy')+' 复制 BibTeX')}${j?saveBtn(doi):''}</div>
+    <div class="actions"><a class="btn primary" href="${toHash('research',new URLSearchParams({topic:p.title,stage:'assess',ref:p.doi}).toString())}">从这篇出发研究</a>${studio.entry(doi)}${btn('explore:'+doi,icon('lightbulb')+' 加入选题探索')}${btn('cite:'+doi,icon('copy')+' 复制 BibTeX')}${j?saveBtn(doi):''}</div>
     <div class="sectionBlock"><h3>题名相关文献</h3>${references(search(data,p.title,true).filter(x=>x.doi!==p.doi).slice(0,3))}</div>`)
 }
 function references(ps){return ps.map(p=>`<div class="reference"><div>${journalTag(p.journal)}<small>${p.date.slice(0,4)}</small></div>${btn('open:'+p.doi,esc(p.title),'paperTitle')}</div>`).join('')||'<p class="muted">尚未匹配到相关题名，请尝试更具体的精算术语。</p>'}
 function head(title,desc,extra=''){return `<div class="line pageHead"><div><h1>${title}</h1><p>${desc}</p></div>${extra}</div>`}
 const library=()=>`<div class="wrap inner">${head('四刊文库','检索 '+fmt(data.length)+' 篇精算论文，支持英文题名、常用中文主题词、作者及 DOI。',btn('about',icon('info',16)+' 收录说明','textLink'))}${feed(false)}</div>`
 
-import {draft,review,ideas} from './engine.js'
+import {draft,review} from './engine.js'
 import {assist} from './model.js'
 const sampleTopic='赔款尾部加厚时，最优再保险自留额如何变化？'
 const topics=['再保险','死亡率','赔款准备金','风险度量','保费定价','养老金','破产概率']
@@ -167,18 +167,7 @@ A heavier tail should always lower the optimal retention. We propose to compare 
 let localOnly=false
 const useGPT=()=>studio.online&&!localOnly
 const modeNote=()=>useGPT()?studio.badge():`<div class="modeNote">${icon(key?'bot':'shield-check',16)} ${key?'使用 OpenRouter · '+esc(model)+'，请求将发送稿件并可能计费':'本地模式 · 稿件保存在当前浏览器'} ${btn('settings','设置','plain')}</div>`
-let activeIdeas=[],matches=[]
-function discover(){
-  const topic=arg||'再保险'
-  const ps=search(data,topic,true)
-  activeIdeas=ideas(topic,ps.slice(0,4))
-  return `<div class="wrap inner">${head('选题探索','从四刊题名寻找相近工作，再逐篇核对理论假设和已有结论。')}
-    <form id="exploreForm" class="line"><div class="search">${icon('search',19)}<input id="seed" aria-label="研究方向" maxlength="500" required placeholder="输入精算方向或英文论文标题" value="${esc(topic)}"></div><button class="btn primary">探索选题 ${icon('arrow-right',17)}</button></form>
-    ${chips('idea')}
-    <div class="columns"><section class="panel"><h2>候选研究问题</h2><p class="muted">按主题匹配研究范例。是否有理论创新，仍需查阅原文并完成论证。</p>
-    ${activeIdeas.map((idea,i)=>`<div class="sectionBlock idea"><span>0${i+1}</span><div><h3>${esc(idea.title)}</h3><p>${esc(idea.detail)}</p><div class="actions"><a class="textLink" href="${toHash('library',idea.query)}">检索相关论文 ${icon('search',15)}</a><a class="textLink" href="${toHash('research',new URLSearchParams({topic:idea.title+' '+idea.detail,stage:'assess'}).toString())}">评估理论创新</a>${btn('use:'+i,'以此写作 '+icon('arrow-right',16),'textLink')}</div></div></div>`).join('')}</section>
-    <aside class="panel"><h3>相关文献</h3>${references(ps.slice(0,6))}<div class="sectionBlock">${btn('more','在四刊文库中检索 '+icon('arrow-right',16),'textLink')}</div></aside></div></div>`
-}
+let matches=[]
 let brief='', sourceText='', target='IME', language='en', inputRefs=[], setupTab='topic'
 function setup(){
   const heading='论文写作'
@@ -431,7 +420,7 @@ function render(){
   if(!Object.hasOwn(labels,page))page='home'
   shell()
   current=null
-  main.innerHTML=({home,example:examplePage,library,research:()=>studio.render(arg),ideas:discover,write:setup,review:()=>desk.render(arg),edit,docs:myDocs})[page]()
+  main.innerHTML=({home,example:examplePage,library,research:()=>studio.render(arg),ideas:()=>studio.ideas(arg),write:setup,review:()=>desk.render(arg),edit,docs:myDocs})[page]()
   if(page==='example')mountExample()
   results();suggestions();report();studio.refresh();fitTitle()
   if(current?.example||current?.study||current&&manuscriptStats(current.body).ids.length>=20)togglePreview(true)
@@ -511,7 +500,6 @@ document.addEventListener('change',async e=>{
 })
 document.addEventListener('submit',e=>{
   e.preventDefault()
-  if(e.target.id==='exploreForm'&&$('#seed').value.trim())go('ideas',$('#seed').value.trim())
 })
 function editionFiles(){
   return `<div class="sectionBlock"><h3>V6 案例原始定稿</h3><p class="muted">保留原始图表与证明，后续编辑请另行导出当前稿。</p>
@@ -683,12 +671,7 @@ async function handle(action,v){
     }
     case 'bib':download('ActuarialLab.bib',filter.list.map(bibtex).join('\n\n'));break
     case 'idea':go('ideas',v);break
-    case 'explore':go('ideas',lookup.get(v).title);break
-    case 'more':go('library',arg||'再保险');break
-    case 'use':{
-      const idea=activeIdeas[+v]
-      brief=idea.title+'\n'+idea.detail;setupTab='topic';inputRefs=search(data,idea.query).slice(0,4);go('write');break
-    }
+    case 'explore':go('ideas',new URLSearchParams({ref:v}).toString());break
     case 'fill':setSource(v);break
     case 'sample':setSource(setupTab==='text'?sampleText:sampleTopic);break
     case 'topicTab':case 'textTab':setupTab=action==='topicTab'?'topic':'text';inputRefs=[];render();break

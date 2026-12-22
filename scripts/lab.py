@@ -29,7 +29,7 @@ HOST, PORT = '127.0.0.1', 8773
 ORIGIN = f'http://{HOST}:{PORT}'
 ASSETS = {'index.html', 'assets/mark.svg', 'data/papers.json', 'data/open_access.json',
           'app.js', 'panel.js', 'referee.js', 'referee.css', 'workspace.js', 'starter.js', 'work.css', 'journal.js', 'longform.js',
-          'criteria.js', 'guide.js', 'rounds.js', 'example.js', 'example.css', 'guide.css',
+          'criteria.js', 'guide.js', 'rounds.js', 'example.js', 'example.css', 'ideas.js', 'ideation.js', 'topics.js', 'topics.css', 'topic-example.js', 'guide.css',
           'engine.js', 'graphic.js', 'icons.js', 'import.js', 'library.js',
           'evolution.js', 'frontier.js', 'numerical.js', 'theorem.js', 'discovery.js', 'latex.js', 'pipeline.js', 'autopilot.js', 'autopilot.css',
           'model.js', 'research.js', 'studio.js', 'typeset.js', 'style.css', 'math.css', 'studio.css'}
@@ -152,7 +152,7 @@ class Lab(BaseHTTPRequestHandler):
         if path=='/lab/status':
             if not self.same() or self.headers.get('X-Lab-Client')!='studio':
                 return self.send_data(403,{})
-            return self.send_data(200,{'app':'ActuarialLab','version':11,'session':TOKEN,
+            return self.send_data(200,{'app':'ActuarialLab','version':12,'session':TOKEN,
                                        'example':EXAMPLE.is_file(), 'case':CASE.is_file(), 'case4':CASE4.is_file(), 'case5':CASE5.is_file(), 'case6':CASE6.is_file(), 'case11':CASE11.is_file(), 'ready':connected()})
         name='index.html' if path=='/' else path[1:]
         if name not in ASSETS or not (ROOT/name).is_file():

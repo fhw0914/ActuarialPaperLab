@@ -1,7 +1,7 @@
 // Research stops at an evidence report by default. Checkpoints retain DOI
 // identifiers and short locators. Manuscripts live in the versioned store.
 import {challenge,nextQuestion,rollForward,innovationReport} from './evolution.js'
-import {broaden,register,adjust} from './frontier.js'
+import {anchorDois,broaden,register,adjust} from './frontier.js'
 import {scrutinize} from './theorem.js'
 import {planExperiment} from './numerical.js'
 import {discover} from './discovery.js'
@@ -18,13 +18,18 @@ export function priorObjection(project){
   if(!challenge)return null
   return {id:project.id,topic:project.direction||project.topic,challenge}
 }
-export function createJob(topic,limit=3,rounds=0,journal='',cycles=0,{stopAfterAssessment=true,numerical=false}={}){
+function selection({anchors,ideaTitle}){
+  const ids=anchorDois(anchors)
+  return {...(ids.length?{anchors:ids}:{}),
+    ...(typeof ideaTitle==='string'&&ideaTitle.trim()?{ideaTitle:ideaTitle.trim()}:{})}
+}
+export function createJob(topic,limit=3,rounds=0,journal='',cycles=0,{stopAfterAssessment=true,numerical=false,anchors,ideaTitle}={}){
   topic=topic.trim()
   if(!topic||topic.length>600)throw new Error('请输入研究方向，最多 600 字。')
   if(![0,3,5,10].includes(cycles)||![2,3,4,5,6].includes(limit)||![0,1,2,3].includes(rounds)||!['','ASTIN','IME','NAAJ','SAJ'].includes(journal)||
     typeof stopAfterAssessment!=='boolean'||typeof numerical!=='boolean')
     throw new Error('请检查研究设置。')
-  return {id:crypto.randomUUID(),topic,limit,rounds,journal,when:Date.now(),step:0,status:'running',
+  return {id:crypto.randomUUID(),topic,limit,rounds,journal,...selection({anchors,ideaTitle}),when:Date.now(),step:0,status:'running',
     version:7,stopAfterAssessment,numerical,cycles,history:[],direction:topic,external:[],terms:[],matches:[],candidates:[],read:[],skipped:[],calls:0,tokens:0,completed:0}
 }
 export function continueToDraft(job){
@@ -40,9 +45,11 @@ const metadata=({title,journal,authors,date,doi,venue})=>({title,journal,authors
 const asSource=(item,p)=>({reading:item.reading,pages:item.pages,paper:{...metadata(p),version:item.origin}})
 function validSource(item,p){
   const r=item?.reading
-  return r?.doi===p.doi&&r.pageCount===item.pages.length&&r.evidence?.length>0&&
-    new Set(r.evidence.map(e=>e.page)).size===r.pageCount&&
-    r.evidence.every(e=>Number.isInteger(e.page)&&e.page>=1&&e.page<=r.pageCount&&
+  return r?.doi===p.doi&&Array.isArray(item.pages)&&r.pageCount===item.pages.length&&
+    Array.isArray(r.evidence)&&r.evidence.length>0&&
+    new Set(r.evidence.map(e=>e?.page)).size===r.pageCount&&
+    r.evidence.every(e=>Number.isInteger(e?.page)&&e.page>=1&&e.page<=r.pageCount&&
+      typeof item.pages[e.page-1]==='string'&&
       typeof e.quote==='string'&&e.quote.trim()&&Number.isInteger(e.start)&&e.start>=0&&
       Number.isInteger(e.end)&&e.end>e.start&&e.end<=item.pages[e.page-1].length&&
       item.pages[e.page-1].slice(e.start,e.end)===e.quote)
@@ -62,6 +69,12 @@ export async function runPipeline(job,io,engine=defaults){
   }
   if(['done','hold','assessed'].includes(job.status))return job
   job.status='running'
+  if(job.anchors!==undefined)job.anchors=anchorDois(job.anchors)
+  const initial=new Set(job.history?.length?[]:job.anchors)
+  // Preserve selected metadata in the bounded comparison window even if a
+  // model omitted it from ranking. Only verified() can supply a full text.
+  const nearbyIds=()=>[...new Set([...initial,...job.matches])]
+    .filter(d=>index.has(d)&&!job.read.some(r=>r.doi===d)).slice(0,15)
   const {limit,rounds}=job
   const v7=job.version===7
   const v5=v7||job.version===5
@@ -141,7 +154,9 @@ export async function runPipeline(job,io,engine=defaults){
           check()
           if(failedCall)throw e
           job.skipped.push({doi,reason:e.message,verification:true})
-          if(job.skipped.filter(s=>s.verification).length>=3)break
+          // Bad optional uploads must not consume all three fallback attempts
+          // for papers identified by discovery. Service errors still propagate.
+          if(job.skipped.filter(s=>s.verification&&!initial.has(s.doi)).length>=3)break
           continue
         }
       }
@@ -151,7 +166,7 @@ export async function runPipeline(job,io,engine=defaults){
     }
     if(job.read.length<2&&!v4)return hold('核对通过的全文少于两篇，本次不判断创新性。请查看未读原因，补充 PDF 或调整方向后重试。')
     step(2,'定位编号命题与证明，对照假设和推导，查找特例、等价结论或反例…')
-    const nearby=job.matches.filter(d=>!job.read.some(r=>r.doi===d)).slice(0,15).map(d=>metadata(index.get(d)))
+    const nearby=nearbyIds().map(d=>metadata(index.get(d)))
     const previous=job.history.at(-1)
     const prior=v5&&previous?{...previous.assessment,topic:previous.topic,
       challenge:[previous.critique?.reason,previous.critique?.counterexample,previous.assessment.challenge].filter(Boolean).join('\n')}:previous?.assessment||job.prior
@@ -256,8 +271,8 @@ export async function runPipeline(job,io,engine=defaults){
     job.docId=job.id
     job.doc={id:job.id,time:Date.now(),body,title:titleOf(body),journal,lang:'en',topic,
       versions:[{time:Date.now(),body,label:'英文初稿'}],selected:[],round:0,deep:true,refs,requiredRefs:[...refs],
-      study:{authorNotes:job.authorNotes,cited:job.cited,literatureWarnings:job.literatureWarnings,assessment:job.assessment,critique:job.critique,innovation:job.innovation,numericalNote:job.numericalNote,history:job.history,external:job.external,searchLog:job.searchLog,
-        originalTopic:job.topic,direction:topic,skipped:job.skipped,experiment:job.experiment,firstAssessment:job.firstAssessment,terms:job.terms,read:job.read,nearby:job.matches.filter(d=>!refs.includes(d)).slice(0,15)}}
+      study:{...selection(job),authorNotes:job.authorNotes,cited:job.cited,literatureWarnings:job.literatureWarnings,assessment:job.assessment,critique:job.critique,innovation:job.innovation,numericalNote:job.numericalNote,history:job.history,external:job.external,searchLog:job.searchLog,
+        originalTopic:job.topic,direction:topic,skipped:job.skipped,experiment:job.experiment,firstAssessment:job.firstAssessment,terms:job.terms,read:job.read,nearby:nearbyIds()}}
     job.savedAt=job.doc.time
     save(job,true)
   }

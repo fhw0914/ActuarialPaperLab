@@ -8,8 +8,16 @@ export function object(raw){
   catch{throw new Error('未收到完整的结构化结果，请继续上次任务。')}
 }
 const trim=(s,n)=>String(s||'').replace(/\s+/g,' ').trim().slice(0,n)
+const recordDOI=/^10\.\d{4,9}\/[a-z0-9._;()/:+-]{1,192}$/i
+// Some legacy DOI suffixes are valid in the catalogue but are not accepted
+// as seeds by /lab/expand. Keep them available for local PDF comparison.
+export function anchorDois(values){
+  if(!Array.isArray(values))return []
+  return unique(values.filter(v=>typeof v==='string').map(v=>v.trim().toLowerCase())
+    .filter(v=>recordDOI.test(v))).slice(0,3)
+}
 export function externalRecords(rows){
-  return rows.filter(p=>/^10\.\d{4,9}\/[a-z0-9._;()/:+-]{1,192}$/i.test(p?.doi)&&trim(p.title,1)).map(p=>{
+  return rows.filter(p=>typeof p?.doi==='string'&&recordDOI.test(p.doi)&&trim(p.title,1)).map(p=>{
     const row={doi:p.doi.toLowerCase(),title:trim(p.title,450),
       authors:(Array.isArray(p.authors)?p.authors:[]).slice(0,24).map(v=>trim(v,100)),
       date:trim(p.date,10).match(/^\d{4}(?:-\d{2}){0,2}$/)?.[0]||'',journal:'EXT',
@@ -124,6 +132,8 @@ function poolIds(query,prior,index){
 export async function broaden({job,index,io,ask,step,check,discover}){
   const turn=job.history.length+1
   const topic=job.direction
+  const anchors=anchorDois(job.anchors)
+  const first=turn===1?anchors:[]
   const query=job.query??={}
   const prior=unique([...job.history].reverse().flatMap(h=>[
     ...(h.searchLog?.ranking||[]).map(p=>p.doi),...(h.read||[]).map(p=>p.doi)
@@ -141,7 +151,11 @@ export async function broaden({job,index,io,ask,step,check,discover}){
       delete job.query
       throw new Error('未能提取可用的英文检索词。请继续任务以重新筛选。')
     }
-    query.seeds=nextSeeds(job.history,query.local,prior)
+    // On a revised question, current leads have first claim on all four seed
+    // slots. The original papers can fill spare slots without forcing a read.
+    const seeds=nextSeeds(job.history,query.local,prior)
+    const eligible=anchors.filter(seedOK)
+    query.seeds=unique(turn===1?[...eligible,...seeds]:[...seeds,...eligible]).slice(0,4)
   }
   if(!query.external){
     step(0,'第 '+turn+' 轮 · 扩大到其他期刊和引文邻居，按 DOI 去重…')
@@ -155,7 +169,8 @@ export async function broaden({job,index,io,ask,step,check,discover}){
   }
   register(query.external,index,io.oa)
   io.register?.(query.external)
-  const ids=poolIds(query,prior,index)
+  const selected=first.filter(d=>index.has(d))
+  const ids=unique([...selected,...poolIds(query,prior,index)])
   const pool=ids.map(doi=>index.get(doi)).filter(Boolean)
   if(!query.ranking){
     step(0,'第 '+turn+' 轮 · 比较 '+pool.length+' 条候选的保险决策、模型假设与理论问题…')
@@ -164,9 +179,13 @@ export async function broaden({job,index,io,ask,step,check,discover}){
     query.ranking=ranking
   }
   job.terms=query.terms
-  job.matches=query.ranking.map(x=>x.doi)
-  const readable=job.matches.filter(doi=>io.shelf.has(doi)||io.oa[doi]?.url)
-  const fresh=job.matches.filter(d=>!seen.has(d))
+  // Model ranking and novelty counts must not give user selections a
+  // fabricated rank. Unread selections are only bibliographic leads.
+  const ranked=query.ranking.map(x=>x.doi)
+  job.matches=unique([...ranked,...selected])
+  const available=doi=>io.shelf.has(doi)||io.oa[doi]?.url
+  const readable=ranked.filter(available)
+  const fresh=ranked.filter(d=>!seen.has(d))
   const challengers=readable.filter(d=>!seen.has(d))
   // Keep the leading benchmark. If the reading budget would otherwise be
   // consumed by old papers, reserve one place for a new relevant challenge.
@@ -183,11 +202,26 @@ export async function broaden({job,index,io,ask,step,check,discover}){
     if(newcomer&&job.limit===2&&pair.length===2&&pair.every(d=>read.has(d)))pair[1]=newcomer
     readable.splice(0,readable.length,...unique([...pair,...readable]))
   }
-  job.candidates=readable.slice(0,job.limit+10)
+  // Never promote an original selection above a fresh comparison after
+  // reformulation. The model can still rank it on its merits.
+  if(turn>1&&anchors.length&&readable.slice(0,job.limit).some(d=>anchors.includes(d))){
+    const freshLead=challengers.find(d=>!anchors.includes(d))
+    if(freshLead&&readable.indexOf(freshLead)>=job.limit){
+      readable.splice(readable.indexOf(freshLead),1)
+      readable.splice(job.limit-1,0,freshLead)
+    }
+  }
+  const queue=unique([...selected.filter(available),...readable])
+  job.candidates=queue.slice(0,job.limit+10)
   const rankedSet=new Set(job.matches)
   const remote=query.external.filter(p=>rankedSet.has(p.doi)).map(({abstract,...p})=>p)
   const retained=new Map((job.external||[]).map(p=>[p.doi,p]))
-  for(const p of remote)retained.set(p.doi,{...retained.get(p.doi),...p})
+  for(const p of remote){
+    const previous=retained.get(p.doi)
+    // A fresh OA link can complement a preloaded external selection. Keep
+    // the identity used to match its PDF stable across saved checkpoints.
+    retained.set(p.doi,anchors.includes(p.doi)?{...p,...previous}:{...previous,...p})
+  }
   job.external=[...retained.values()]
   const original=new Set(io.papers.map(p=>p.doi))
   const added=query.external.filter(p=>!original.has(p.doi)).length
@@ -197,12 +231,12 @@ export async function broaden({job,index,io,ask,step,check,discover}){
   job.searchLog={ranking:query.ranking,providers:query.providers,warnings:query.warnings,
     freshCount:fresh.length,freshReadableCount:challengers.length,exhaustion,
     reusedCount:job.candidates.slice(0,job.limit).filter(d=>read.has(d)&&io.shelf.has(d)).length,
-    unavailable:job.matches.filter(d=>!readable.includes(d)),
+    unavailable:unique([...job.matches,...first]).filter(d=>!queue.includes(d)),
     localCount:query.local.length,added,supplemented:query.external.length-added,
     total:pool.length,seeds:query.seeds}
   job.searched=true
   delete job.query
-  step(0,'已按接近程度选出 '+job.matches.length+' 篇，具备全文线索 '+readable.length+' 篇。'+exhaustion)
+  step(0,'已按接近程度选出 '+ranked.length+' 篇，'+(first.length?'合并自选参照后':'')+'具备全文线索 '+queue.length+' 篇。'+exhaustion)
 }
 
 export async function adjust(direction,assessment,ask){

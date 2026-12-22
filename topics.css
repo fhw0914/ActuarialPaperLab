@@ -1,0 +1,132 @@
+/* Topic exploration */
+.topicDesk,.topicDesk :is(.topicChoice,.topicSources li),.topicBoardHead{scroll-margin-top:26px;outline:none;overflow-wrap:anywhere}
+.topicDesk :is(textarea,input:not([type=file])){display:block;width:100%;font-size:15px;line-height:1.75}
+.topicDesk textarea{resize:vertical;min-height:112px;padding:13px 16px}
+.topicDesk small,.topicBanner small,#topicSelection small,.topicChecks small{font-size:13px;color:#5a7066;display:block;font-weight:400;line-height:1.7}
+.topicDesk .pageHead{margin-bottom:26px}
+#topicForm,.topicCard,.topicChoice{border:1px solid #d7e2d9;background:white;border-radius:15px}
+#topicForm{box-shadow:0 7px 27px #15332305;overflow:hidden}
+.topicSplit{display:grid;grid-template-columns:1fr 1fr;gap:0;padding:34px 0}
+.topicSplit section{min-width:0;padding:0 clamp(22px,3.2vw,48px)}
+.topicSplit section+section{border-left:1px solid var(--line)}
+.topicSplit label{font:600 21px/1.45 var(--serif)}
+.topicSplit section>p{color:var(--muted);font-size:14px;margin:6px 0 17px}
+.topicSamples,.topicActions,.topicTrail,.topicDemo,.topicBanner,.topicBanner>div,.topicWait p{display:flex;align-items:center}
+.topicSamples{gap:9px;flex-wrap:wrap;color:var(--muted);font-size:13px;margin-top:15px}
+.topicSample{border-radius:6px;padding:4px 10px;color:var(--green);background:#f0f5f1}
+.topicSample:hover,.topicCardFoot div button:hover{background:#daeade}
+.topicLookup{position:relative}
+.topicLookup .ico{position:absolute;left:14px;top:14px;color:var(--muted)}
+.topicLookup #topicLookup{padding-left:42px}
+#topicMatches{max-height:294px;overflow:auto}
+#topicPicks,.topicSources ol{list-style:none;margin:0;padding:0}
+#topicPicks li,#topicMatches button{display:flex;justify-content:space-between;align-items:center;text-align:left;gap:14px;padding:12px 6px;width:100%;font-size:14px;border-bottom:1px solid var(--line)}
+#topicMatches button:hover{background:#f3f9f4}
+#topicPicks li{color:var(--green)}
+#topicPicks li button{padding:5px}
+#topicMatches small,#topicPicks small{font-size:12px}
+.topicNoHits{color:var(--muted);font-size:14px;padding:10px 0}
+.topicDesk summary{cursor:pointer;color:var(--green);font-size:14px;font-weight:500}
+.topicExcerpt{margin:20px 0 0}
+.topicExcerpt summary .ico{margin:0 4px}
+.topicExcerpt small,.topicExcerpt input{margin-top:9px}
+.topicExcerpt input{font-size:13px;padding:8px;margin-bottom:12px}
+.topicActions{justify-content:space-between;gap:18px;padding:22px clamp(22px,3.2vw,48px);border-top:1px solid #d6e4db;background:linear-gradient(113deg,#f4f8f3,#e8f3eb)}
+.topicDesk strong{font-weight:600}
+.topicActions small,.topicDemo h3{margin-top:4px}
+.topicActions summary{font-size:13px;margin-top:4px}
+.topicActions .actions,.topicQuery .actions{flex-shrink:0}
+.topicTrail{gap:24px;justify-content:center;margin:28px 0 39px;color:#577364;font-size:14px}
+.topicTrail .ico{color:#8fab9e}
+.topicDemo{border-top:1px solid var(--line);padding:24px 8px;gap:24px}
+.topicDemo>svg{color:#348465;width:110px}
+.topicDemo>a{margin-left:auto}
+#topicRestore{margin-bottom:24px}
+.topicQuery{padding:23px 28px;border-radius:14px;background:#edf5ee;border:1px solid #dbe9de}
+.topicQuery h2{font:600 22px/1.42 var(--serif);margin-top:5px;white-space:pre-wrap}
+.topicQuery p{margin:12px 0 8px;line-height:1.78}
+.topicWarnings p,.topicError{color:#835022;font-size:14px}
+.topicWarnings p{margin:7px 0 0}
+.topicError{padding:13px 18px;background:#fffaed;margin-bottom:16px;border-radius:9px}
+.topicBoardHead{margin:34px 0 17px}
+.topicBoardHead small{margin-top:5px}
+.topicBoardHead .actions{flex-shrink:0}
+.topicCards{display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));gap:18px;align-items:start}
+.topicCard{display:flex;flex-direction:column;padding:22px clamp(18px,1.8vw,28px) 25px;border-radius:12px;min-height:100%;line-height:1.78}
+.topicCards:has(details[open]) .topicCard{min-height:auto}
+.topicCard.chosen{border-color:var(--green);box-shadow:0 0 0 1px var(--green)}
+.topicIndex{display:flex;justify-content:space-between;align-items:center;color:#388364;font:italic 26px/1 var(--serif)}
+.topicCard h3{margin:11px 0 10px;font:600 21px/1.43 var(--serif)}
+.topicCard b{display:block;margin:16px 0 4px;color:var(--green);font-size:14px}
+.topicCard details{margin:16px 0;border-top:1px solid var(--line);padding-top:14px}
+.topicCard details p{color:#46564d;font-size:14px}
+.topicCardFoot{margin-top:auto}
+.topicCardFoot div{color:var(--muted);font-size:13px;margin-bottom:17px}
+.topicCardFoot div button{border-radius:5px;background:var(--pale);color:var(--green);margin:3px 0 0 5px;height:26px;width:29px;font-variant-numeric:tabular-nums}
+.topicCardFoot .btn{width:100%}
+.topicChoice{padding:26px 30px;margin:24px 0;background:#edf6ef}
+.topicChoice h2{font-size:21px}
+.topicChoice label{display:block;margin:16px 0 8px;font-weight:500}
+.topicChoice details{margin-top:13px}
+.topicChoice .line:last-child{margin-top:18px}
+.topicSources{margin-top:42px}
+.topicSources h2 small{display:inline;margin-left:8px}
+.topicSources ol{margin-top:16px}
+.topicSources li{border-top:1px solid var(--line);display:flex;gap:24px;padding:20px 15px;line-height:1.7}
+.topicSources li:focus{background:#edf6ee;outline:1px solid #c5ded1;border-radius:9px}
+.topicSources li>span{font:italic 21px var(--serif);color:var(--green)}
+.topicSources li a{display:block;font:600 18px/1.45 var(--serif);margin:3px 0 6px}
+.topicSources li a:hover{color:var(--green);text-decoration:underline}
+.topicSources li p{font-size:14px;margin-bottom:6px}
+.topicSources details p{max-width:880px;margin:10px 0}
+.topicSources li b{color:var(--green);margin-right:9px}
+.topicSources li .actions{margin-top:8px;gap:16px}
+.topicSources li button{font-size:13px}
+.topicSources li:not(.fromCard) .topicReturn{display:none}
+.topicCard:focus{outline:2px solid #74a88f;outline-offset:3px}
+.topicCard{scroll-margin-top:18px}
+.topicWait{margin-bottom:18px}
+.topicWait p{flex:1}
+.topicBanner{justify-content:space-between;gap:17px;margin:0 0 18px;padding:15px 22px;background:white;border-radius:11px;border:1px solid var(--line);overflow-wrap:anywhere}
+.topicBanner>div{gap:15px}
+.topicBanner .ico{color:var(--green)}
+#topicSelection:not(:empty){padding:12px 19px 16px;border-top:1px solid var(--line)}
+#topicSelection label{display:flex;align-items:baseline;gap:9px;font-size:14px;margin-top:6px;overflow-wrap:anywhere}
+#topicSelection input{flex-shrink:0;accent-color:var(--green)}
+@media(min-width:851px) and (max-width:1100px){.topbar{width:95%;gap:9px}.topbar nav{gap:16px}.topbar nav a{font-size:14px}.topbar .tools{gap:9px}.topbar .brand{font-size:21px}}
+@media(max-width:970px){
+ .topicActions,.topicDesk .topicBoardHead{align-items:start;flex-direction:column}
+ .topicTrail{gap:12px;font-size:13px}
+ .topicCards{gap:12px}.topicCard{padding:16px}.topicCard h3{font-size:18px}
+}
+@media(min-width:712px) and (max-width:850px){
+ .topicDesk.inner{padding-top:30px}
+ .topicDesk .pageHead{flex-direction:row;flex-wrap:wrap;gap:9px}
+ .topicSplit{padding:23px 0}
+ .topicSplit section{padding:0 17px}
+ .topicSamples{gap:6px}.topicSample{padding:4px 7px}
+ .topicActions{padding:19px}
+}
+@media(max-width:810px){
+ .topicCards{grid-template-columns:1fr}
+ .topicCard{padding:21px}
+}
+@media(max-width:711px){
+ .topicSplit{grid-template-columns:1fr}
+ .topicSplit{padding:22px 0}
+ .topicSplit section+section{border:none;border-top:1px solid var(--line);margin-top:24px;padding-top:19px}
+ .topicTrail{display:none}.topicDemo{margin-top:25px;padding:18px 0}
+ .topicActions .actions{gap:8px;flex-wrap:wrap}.topicActions .btn{padding:11px 12px}
+ .topicQuery,.topicChoice{padding:18px}
+ .topicChoice .line,.topicQuery .line,.topicBanner{flex-direction:column;align-items:start}
+ .topicCard{padding:21px}.topicSources li{gap:12px;padding:16px 4px}
+ .topicDesk .pageHead{margin-bottom:18px}.topicActions br{display:none}
+ #topicRestore{margin:18px 0 0}
+}
+@media(max-width:580px){
+ .topicDemo>svg{display:none}.topicDemo{gap:12px}.topicDemo h3{font-size:15px}
+ .topicSamples{gap:6px}.topicSample{padding:4px 8px}.topicDesk .pageHead{align-items:start}
+ .topicSplit label,.topicQuery h2,.topicChoice h2{font-size:19px}
+ .topicActions,.topicSplit section{padding-left:16px;padding-right:16px}
+ .topicWait p{flex-wrap:wrap}
+}
