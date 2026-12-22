@@ -427,7 +427,8 @@ export const studio={
       expand:(terms,seeds,signal)=>post('expand',{terms,seeds},signal),
       literature:(terms,dois,signal)=>post('literature',{terms,dois},signal),
       scenarios:signal=>post('scenarios',{},signal),simulate:(plan,signal)=>post('simulate',{plan},signal),
-      register:rows=>register(rows,catalog,oa),
+      register:rows=>register(rows,catalog,oa),attach,evidence:showEvidence,
+      examplePage:(i,j)=>post('case13',{i,j}),
       badge,info,example,caseReady,case4,case5,case6,case11,stop,update,retrieve,busy:()=>!!active,process:processTask}
     flow=autopilot(shared)
     topics=topicDesk(shared)

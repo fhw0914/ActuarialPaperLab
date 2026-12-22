@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import {topicDesk,toResearch,comparisonText} from '../topics.js'
 import {example} from '../topic-example.js'
+import {rankedExample} from '../topic-ranked-example.js'
 import {indexPapers} from '../library.js'
 import {register} from '../frontier.js'
 
@@ -136,6 +137,34 @@ const mount=(local=true,overrides={})=>{
   await click('choose:0')
   await click('continue')
   assert.deepEqual(new URLSearchParams(jobs[0][1]).getAll('ref'),[id])
+}
+{
+  const {desk,click,el,jobs,requests,downloads}=mount()
+  const html=desk.render('ranking')
+  assert.match(html,/推荐排序/)
+  assert.match(html,/69 页/)
+  assert.doesNotMatch(html,/已选中，编辑问题/)
+  assert.equal(rankedExample.ideas.length,3)
+  assert.ok(rankedExample.records.every(r=>!r.note&&!r.paper.abstract))
+  for(const [i,{evaluation:v}] of rankedExample.ideas.entries()){
+    assert.equal(v.rank,i+1)
+    assert.ok(new Set(v.evidence.map(x=>x.doi)).size>=2)
+    for(const x of v.evidence){
+      assert.ok(!x.quote&&!x.start&&!x.key)
+      assert.ok(rankedExample.fullText.read.some(s=>s.doi===x.doi&&x.page<=s.pages&&x.page>0))
+    }
+  }
+  await click('choose:1')
+  assert.match(el.innerHTML,/已选中，编辑问题/)
+  assert.equal(jobs.length,0)
+  await click('export')
+  assert.match(downloads[0][1],/推荐顺序 2/)
+  assert.match(downloads[0][1],/PDF 第 12 页/)
+  await click('continue')
+  assert.equal(requests.length,0)
+  const q=new URLSearchParams(jobs[0][1])
+  assert.equal(q.get('stage'),'assess')
+  assert.equal(q.get('idea'),rankedExample.ideas[1].title)
 }
 delete globalThis.document
 console.log('Topic UI selection, switching, edits, DOI handoff, public mode, safe preview and export passed.')

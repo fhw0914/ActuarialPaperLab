@@ -67,13 +67,19 @@ def request(method,path,body=None,**extra):
     return result.status,data
 try:
     with patch('lab.connected',return_value=True):
-        assert json.loads(request('GET','/lab/status')[1])['version']==12
+        assert json.loads(request('GET','/lab/status')[1])['version']==13
         for name in lab.ASSETS:
             assert request('GET','/'+name)[0]==200
-        for path in ['/.local/v11-example.json','/.local/v6-example.json','/.local/v5-example.json','/.local/v4-example.json','/.local/example.json','/.env','/../scripts/lab.py','/scripts/export_pdf.py']:
+        for path in ['/.local/v13-evidence.json','/.local/v11-example.json','/.local/v6-example.json','/.local/v5-example.json','/.local/v4-example.json','/.local/example.json','/.env','/../scripts/lab.py','/scripts/export_pdf.py']:
             assert request('GET',path)[0]==404
-    for name in ('edition','case11','case6','case5','case4','expand','literature','scenarios','simulate','reproduce'):
+    for name in ('edition','case13','case11','case6','case5','case4','expand','literature','scenarios','simulate','reproduce'):
         assert request('POST','/lab/'+name,{'test':1},**{'X-Lab-Session':'bad'})[0]==403
+    with patch('lab.CASE13') as evidence:
+        evidence.is_file.return_value=True
+        evidence.read_text.return_value='[[{"page":1},{"page":7}]]'
+        assert json.loads(request('POST','/lab/case13',{'i':0,'j':1})[1])=={'page':7}
+        for index in [-1,True,'0',1,2.5,None]:
+            assert request('POST','/lab/case13',{'i':index,'j':0})[0]==404
     with patch('lab.CASE6', lab.ROOT/'app.js'),patch('lab.EDITION',lab.ROOT):
         for name in ['app.js','../app.js',None,{'bad':True}]:
             assert request('POST','/lab/edition',{'file':name})[0]==404
@@ -101,4 +107,4 @@ finally:
     server.shutdown()
     server.server_close()
     worker.join()
-print('V12 HTTP session, private storage boundaries and PDF export contract passed.')
+print('V13 HTTP session, private storage boundaries and PDF export contract passed.')

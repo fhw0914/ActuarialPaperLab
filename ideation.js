@@ -227,3 +227,13 @@ export async function deepenIdeas({topic='',references=[],excerpt='',papers=[],o
   step('选题比较已完成。候选问题仍需核对全文、证明和创新性。')
   return {...result,terms,total,warnings:[...new Set(warnings)]}
 }
+
+// When the initial screen cannot propose a specific question, make a single
+// fresh attempt grounded in complete readings before returning an empty list.
+export async function ideasFromReadings({topic,excerpt,sources,ask}){
+  const pool=sources.map(({paper,reading})=>({paper,scope:'reading',note:reading.summary.slice(0,3000)}))
+  const records=pool.map(({paper,scope,note},i)=>({id:i+1,title:paper.title,journal:paper.venue||paper.journal,
+    year:paper.date.slice(0,4),chosen:false,scope,note}))
+  const raw=await ask('propose')(instructions+JSON.stringify({topic,unverifiedExcerpt:excerpt,records}))
+  return compare(parse(raw),pool,new Set())
+}

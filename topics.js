@@ -4,13 +4,16 @@ import {deepenIdeas} from './ideation.js'
 import {externalRecords,anchorDois} from './frontier.js'
 import {readPages} from './import.js'
 import {example} from './topic-example.js'
+import {rankedExample} from './topic-ranked-example.js'
+import {fullExploration,outdated,asUnverified} from './topic-flow.js'
+import {readControl,readingProgress,ratingOverview,ratingNotes,ratingMarkdown,itemMarkdown} from './topic-report.js'
 
 const $=s=>document.querySelector(s)
 const e=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const number=i=>String(i+1).padStart(2,'0')
 const button=(key,label,cls='textLink')=>`<button type="button" data-topic="${e(key)}" class="${cls}">${label}</button>`
 const fields=[['question','研究问题'],['delta','可能的创新'],['baseline','对照基准'],['method','推导路线'],['test','如何验证'],['risk','主要难点']]
-const scopeName={title:'题名线索',abstract:'摘要',reading:'已精读 · 摘要记录',excerpt:'原文节选'}
+const scopeName={title:'题名线索',abstract:'摘要',reading:'已精读 · 摘要记录',excerpt:'原文节选',full:'逐页核验全文'}
 const samples=[
   ['车险定价','车险采用每周更新的驾驶评分时，报案延迟会如何影响无赔款优待和续保定价？'],
   ['再保险','巨灾损失存在尾部相依时，如何设计有预算约束的最优再保险合同？'],
@@ -21,13 +24,15 @@ export function toResearch(idea,brief,refs,lookup){
   const topic=brief.trim()
   if(!topic||topic.length>600)throw new Error('请将研究问题控制在 1–600 字。')
   const q=new URLSearchParams({topic,stage:'assess',idea:idea.title.slice(0,180)})
-  for(const id of anchorDois([...refs,...idea.dois].filter(d=>lookup.has(d))))q.append('ref',id)
+  const cited=idea.evaluation?.evidence.map(x=>x.doi)||[]
+  for(const id of anchorDois([...refs,...cited,...idea.dois].filter(d=>lookup.has(d))))q.append('ref',id)
   return q
 }
 export function comparisonText(r,topic,picked=-1,brief=''){
   const out=['# 选题比较',topic,r.summary,...(r.warnings||[]),'以下为研究设想。尚未核实理论创新或证明。','检索词 · '+r.terms.join(' / ')]
   if(picked>=0)out.push('## 已选方向 · '+r.ideas[picked].title,brief)
-  r.ideas.forEach((item,i)=>out.push('## '+number(i)+'　'+item.title,...fields.map(([key,name])=>name+'　'+item[key]),
+  out.push(...ratingMarkdown(r))
+  r.ideas.forEach((item,i)=>out.push('## '+number(i)+'　'+item.title,...itemMarkdown(r,item),...fields.map(([key,name])=>name+'　'+item[key]),
     '相关文献　'+sourceIDs(r,item).map(number).join('、')))
   out.push('## 文献依据')
   for(const [i,{paper:p,scope,reason}] of r.records.entries())out.push(number(i)+'　'+p.authors.join(', ')+' ('+p.date.slice(0,4)+'). '+p.title+' · '+(p.venue||p.journal)+' · '+doiLink(p)+'　'+(scopeName[scope]||scopeName.title)+'　'+reason)
@@ -38,6 +43,7 @@ export function topicDesk(ui){
   const {local,lookup,papers,shelf,oa,icon,toast}=ui
   let topic='',excerpt='',query='',refs=[],result=null,picked=-1,edits=[],deep=false,editing=true
   let pending=null,error='',timer,uploading=false
+  let limit=3,shortlist=null
   let lastCard=null
   const abstracts=new Map()
   const cache='apl-topic-metadata'
@@ -53,7 +59,7 @@ export function topicDesk(ui){
   const catalog=()=>[...papers,...refs.map(d=>lookup.get(d)).filter(p=>p?.journal==='EXT')
     .map(p=>abstracts.has(p.doi)?{...p,abstract:abstracts.get(p.doi)}:p)]
   function invalidate(){
-    result=null;picked=-1;edits=[];deep=false;editing=true;error=''
+    result=null;picked=-1;edits=[];deep=false;editing=true;error='';shortlist=null
     $('#topicRestore')?.remove()
   }
   function add(id){
@@ -63,8 +69,13 @@ export function topicDesk(ui){
     invalidate();refs.push(id);query=''
   }
   const metadata=p=>[p.venue||p.journal,p.date.slice(0,4),p.authors.slice(0,2).join(', ')+(p.authors.length>2?' et al.':'')].filter(Boolean).join('　·　')
+  function copyStatus(d){
+    if(!local)return ''
+    if(shelf.has(d))return `<small>${shelf.get(d).pages.length} 页 · 本机已有全文，评估时将核验原文</small>`
+    return `<div class="copyStatus"><small>${oa[d]?.url?'可尝试获取公开 PDF':'缺少已知公开副本'}</small><label class="textLink">补充全文<input type="file" accept=".pdf" aria-label="补充全文 ${e(d)}" data-full-doi="${e(d)}"></label></div>`
+  }
   function referenceRows(){
-    return refs.map((d,i)=>`<li><div><small>${e(metadata(lookup.get(d)))}</small>${e(lookup.get(d).title)}</div><button type="button" data-topic="remove:${i}" aria-label="移除第 ${i+1} 篇">${icon('x',17)}</button></li>`).join('')
+    return refs.map((d,i)=>`<li><div><small>${e(metadata(lookup.get(d)))}</small>${e(lookup.get(d).title)}${copyStatus(d)}</div><button type="button" data-topic="remove:${i}" aria-label="移除第 ${i+1} 篇">${icon('x',17)}</button></li>`).join('')
   }
   function matches(){
     const term=query.trim()
@@ -76,7 +87,7 @@ export function topicDesk(ui){
       button('doi','从 Crossref 查询此 DOI '+icon('arrow-up-right',14)):'未匹配到四刊题录。可缩短题名、改用英文关键词，或直接提供摘要。'}</div>`
     return rows.map(p=>`<button type="button" data-topic="add:${e(p.doi)}" ${refs.includes(p.doi)?'disabled':''}><span><small>${e(metadata(p))}</small>${e(p.title)}</span>${icon(refs.includes(p.doi)?'check':'plus',17)}</button>`).join('')
   }
-  const deepLabel=()=>local?'用 GPT 深度探索':'去本机深度探索'
+  const deepLabel=()=>local?'GPT 初筛':'去本机初筛'
   function editor(){
     return `<form id="topicForm">
       <div class="topicSplit">
@@ -97,20 +108,21 @@ export function topicDesk(ui){
           </details>
         </section>
       </div>
-      <div class="topicActions"><div><strong>先比较方向，选定后再写</strong>
-        <small>快速探索按题名匹配预设思路，免费。深度探索使用本机 ChatGPT 额度，最多两次请求。</small>
-        <details><summary>深度探索会发送哪些材料？</summary><small>GPT 会收到问题、节选、匹配的题录和可用的摘要、精读笔记或核验摘录。Crossref 只接收检索词和 DOI。选择方向不会生成论文。</small></details></div>
-        <div class="actions"><button class="btn" type="submit">快速探索</button>${button('deep',deepLabel()+' '+icon('arrow-right',16),'btn primary')}</div>
+      <div class="topicActions"><div><strong>用 GPT 精读全文，比较候选方向</strong>
+        <small>使用本机 ChatGPT 账号额度。按篇分段调用，可随时停止。排序后等你选题。</small>
+        <details><summary>用量和材料说明</summary><small>GPT 会收到问题、节选、相关题录、摘要和所读论文的各页文本。请只使用获授权的材料。检索会向学术数据库发送检索词和 DOI。可复用本机已核验的精读记录。至少两篇相关全文支持才评分，分数不代表录用概率。</small><small>快速探索免费，按题名匹配预设思路。GPT 初筛最多两次请求，用题录、摘要及已有精读笔记提出问题，不新读全文或评分。</small></details></div>
+        ${readControl(limit,local)}
       </div>
+      <div class="lighterRoutes">只想先看方向？<button class="textLink" type="submit">快速探索 · 免费</button>${button('deep',deepLabel())}</div>
     </form>
-    <div class="topicTrail"><span>01　提供想法或参考论文</span>${icon('arrow-right',16)}<span>02　比较创新与可行性</span>${icon('arrow-right',16)}<span>03　选定问题，进入研究写作</span></div>
+    <div class="topicTrail"><span>01　检索与精读</span>${icon('arrow-right',16)}<span>02　查看评分与证据</span>${icon('arrow-right',16)}<span>03　自己选择方向</span></div>
     ${result?'<button id="topicRestore" class="textLink" data-topic="restore">返回上次比较</button>':''}
     <div class="topicDemo">
       <svg viewBox="0 0 130 68" aria-hidden="true"><g stroke="currentColor" fill="none">
       ${[10,34,58].map(y=>`<path d="M8 34 C61 34 65 ${y} 117 ${y}"/><circle cx="117" cy="${y}" r="3" fill="currentColor"/>`).join('')}
       <circle cx="8" cy="34" r="5" fill="currentColor"/></g></svg>
-      <div><small>深度探索示例　/　8 篇文献 · 3 个方向</small><h3>车险迟报如何影响无赔款优待？</h3></div>
-      <a href="#ideas/example" class="textLink" target="_blank" rel="noopener noreferrer">查看示例 ${icon('arrow-up-right',15)}</a>
+      <div><small>实测示例　/　3 篇全文 · 69 页 · 3 个方向</small><h3>车险迟报如何影响无赔款优待？</h3></div>
+      <a href="#ideas/ranking" class="textLink" target="_blank" rel="noopener noreferrer">查看推荐排序 ${icon('arrow-up-right',15)}</a>
     </div>`
   }
   function choice(){
@@ -128,8 +140,9 @@ export function topicDesk(ui){
   function card(item,i){
     const on=i===picked
     return `<article id="topicCard${i}" tabindex="-1" class="topicCard${on?' chosen':''}">
-      <div class="topicIndex"><span>${number(i)}</span>${on?icon('circle-check',20):''}</div>
+      <div class="topicIndex"><span>${item.evaluation?'#'+item.evaluation.rank:number(i)}</span>${on?icon('circle-check',20):''}</div>
       <h3>${e(item.title)}</h3><p>${e(item.question)}</p>
+      ${ratingNotes(result,item,i)}
       <div class="topicDelta"><b>可能的创新</b><p>${e(item.delta)}</p></div>
       <details><summary>基准、方法与难点</summary>
         ${fields.slice(2).map(([key,name])=>`<b>${name}</b><p>${e(item[key])}</p>`).join('')}
@@ -143,36 +156,51 @@ export function topicDesk(ui){
       <small>${refs.includes(p.doi)?'我的参照　·　':''}${e(metadata(p))}</small>
       <a href="${e(doiLink(p))}" rel="noopener noreferrer" target="_blank">${e(p.title)} ${icon('arrow-up-right',14)}</a>
       <p><b>${scopeName[scope]||scopeName.title}</b>${e(reason)}</p>
-      ${note?`<details><summary>查看比较所用的文本</summary><p>${e(note)}</p></details>`:''}
+      ${note?`<details><summary>${scope==='full'?'查看分段精读笔记':'查看比较所用的文本'}</summary><p>${e(note)}</p></details>`:''}
+      ${result.sample?'':copyStatus(p.doi)}
       <div class="actions"><small>DOI　${e(p.doi)}</small>
       <button type="button" data-topic="return" class="topicReturn textLink">返回方向</button>
       ${!refs.includes(p.doi)&&refs.length<3&&lookup.has(p.doi)?button('use:'+p.doi,'设为参照再探索'):''}</div>
     </div></li>`
   }
   function board(){
+    checkVersions()
     const {records,summary,terms,ideas,warnings=[]}=result
+    const rated=!!result.fullText
+    const headline=result.sample?'全文精读实测示例':rated?'全文探索':result===example?'GPT 初筛示例':deep?'GPT 深度探索 · 初筛':'快速探索 · 四刊题名匹配'
     const seed=topic||refs.map(d=>lookup.get(d).title).join(' · ')||'从参考节选出发'
     return `<div class="topicQuery">
-      <div class="line"><div><small>${result===example?'GPT 深度探索示例':deep?'GPT 深度探索':'快速探索 · 四刊题名匹配'}${refs.length?'　/　参照 '+refs.length+' 篇':''}</small>
+      <div class="line"><div><small>${headline}${refs.length?'　/　参照 '+refs.length+' 篇':''}</small>
         <h2>${e(seed)}</h2></div><div class="actions">${button('edit','修改输入','btn sm')}${button('reset','新探索')}</div></div>
       <p>${e(summary)}</p>
-      ${terms.length?`<small>检索词　${e(terms.slice(0,10).join('　/　'))}</small>`:''}
-      ${warnings.length?`<div class="topicWarnings">${warnings.map(s=>`<p>${e(s)}</p>`).join('')}</div>`:''}
+      ${rated?`<details class="topicWarnings"><summary>检索范围与限制 · ${records.length} 篇候选文献</summary><small>${e(terms.slice(0,10).join('　/　'))}</small>${warnings.map(s=>`<p>${e(s)}</p>`).join('')}</details>`:
+        `<small>检索词　${e(terms.slice(0,10).join('　/　'))}</small><div class="topicWarnings">${warnings.map(s=>`<p>${e(s)}</p>`).join('')}</div>`}
     </div>
-    <div class="line topicBoardHead"><div><h2>${ideas.length?'比较研究方向':'需要更多线索'}</h2><small>${deep?'候选方案尚需核对全文、定理与证明。':'预设思路仅供初筛。用 GPT 可结合摘要和已有精读记录，按问题提出方向。'}</small></div>
+    ${rated?ratingOverview(result,picked)+choice():''}
+    ${!rated||!result.sample&&ideas.every(x=>!x.evaluation)?`<div class="topicUpgrade"><small>将相关论文各页文本交给 GPT 精读，使用本机 ChatGPT 额度。</small>${readControl(limit,local,rated?'继续精读并评估':'精读全文并排序')}</div>`:''}
+    <div class="line topicBoardHead"><div><h2>${ideas.length?'比较研究方向':'需要更多线索'}</h2><small>${rated?'点开评分理由查看原文页码。选择方向后仍可修改问题。':deep?'候选方案尚需核对全文、定理与证明。':'预设思路仅供初筛。'}</small></div>
       <div class="actions">${ideas.length?button('expand','展开全部','textLink'):''}${button('export','导出比较表','btn sm')}
-      ${deep?'':button('deep',deepLabel()+' '+icon('arrow-right',15),'btn primary sm')}</div>
+      ${deep?'':button('deep',deepLabel(),'btn sm')}</div>
     </div>
     ${ideas.length?`<div class="topicCards" style="--cols:${ideas.length===3?3:Math.min(2,ideas.length)}">${ideas.map(card).join('')}</div>`:''}
-    ${choice()}
+    ${rated?'':choice()}
       ${records.length?`<section class="topicSources"><div class="line"><h2>相关文献 <small>${records.length} 篇</small></h2>${picked>=0?button('picked','回到已选方向'):''}</div>
       <ol>${records.map(source).join('')}</ol></section>`:''}`
   }
   function body(){
     const status=pending?`<div class="line topicWait"><p class="flowMessage inProgress" role="status">${e(pending.message)}</p>${button('stop','停止','btn sm')}</div>`:''
-    return `<div class="line pageHead"><div><h1>选题探索</h1><p>找相关文献，比较每个方向能改变什么、怎么验证、可能卡在哪里。</p></div>${ui.badge()}</div>
-      ${status}${error?`<p class="topicError" role="alert">${e(error)}</p>`:''}
+    const head=`<div class="line pageHead"><div><h1>选题探索</h1><p>从论文原文出发，比较理论创新、研究难度与发表潜力。最后由你选题。</p></div>${ui.badge()}</div>`
+    if(pending?.full)return head+readingProgress(pending)
+    return head+`${status}${error?`<p class="topicError" role="alert">${e(error)}</p>`:''}
       <div ${pending?'inert':''}>${editing?editor():board()}</div>`
+  }
+  function checkVersions(){
+    if(!result?.stale&&outdated(result,shelf)){
+      result=asUnverified(result)
+      picked=-1;edits=[]
+      return false
+    }
+    return true
   }
   function refresh(focus){
     const el=$('#topicDesk')
@@ -189,13 +217,17 @@ export function topicDesk(ui){
     for(const {paper,scope,note} of result.records)if(paper.journal==='EXT'&&scope==='abstract'&&note)abstracts.set(paper.doi,note)
     register(result.records.map(r=>r.paper))
   }
-  async function process(message,fn){
+  async function process(message,fn,full=false){
     if(!local||pending)return
     if(ui.busy())return toast('上个任务尚未结束，请稍后重试。')
-    const run={message}
+    const run={message,full,stage:1,calls:0,tokens:0,unknown:0}
     pending=run;error='';refresh('#topicDesk')
     try{
-      const finish=await ui.process(message,fn,true)
+      const finish=await ui.process(message,fn,true,usage=>{
+        run.calls++
+        if(usage)run.tokens+=usage.input_tokens+usage.output_tokens
+        else run.unknown++
+      })
       if(pending===run)finish()
     }catch(err){
       if(pending===run)error=err.name==='AbortError'?'本轮已停止。':err.message
@@ -203,7 +235,7 @@ export function topicDesk(ui){
       if(pending===run){pending=null;refresh('#topicDesk')}
     }
   }
-  async function compare(useModel){
+  async function compare(useModel,full=false){
     if(uploading)return toast('正在提取节选，请稍候。')
     if(useModel&&ui.busy())return toast('上个任务尚未结束，请稍后重试。')
     if(!topic.trim()&&!refs.length&&!excerpt.trim())return toast(query.trim()?'请先点选搜索结果中的论文。':'请填写想法、选一篇论文或提供节选。')
@@ -211,23 +243,41 @@ export function topicDesk(ui){
       if(excerpt.trim()&&!topic.trim()&&!refs.length) return ui.pop('在本机使用节选',`<p>节选不会放进网址。打开本机后，请重新粘贴或导入。</p><a class="btn primary" href="${ui.localURL}/#ideas" rel="noopener noreferrer" target="_blank">打开本机选题探索</a>`)
       const params=new URLSearchParams({topic:topic.trim()})
       refs.forEach(d=>params.append('ref',d))
-      return ui.pop('在本机深度探索',`<p>启动 ActuarialLab.command 后，带入研究想法和所选论文。${excerpt.trim()?'请在本机重新粘贴节选。':''}在本机点击深度探索才会使用 ChatGPT 额度。</p><a class="btn primary" href="${ui.localURL}/#ideas/${e(encodeURIComponent(params.toString()))}" rel="noopener noreferrer" target="_blank">打开本机选题探索</a>`)
+      if(full)params.set('limit',limit)
+      return ui.pop('在本机选题探索',`<p>启动 ActuarialLab.command 后，带入研究想法和所选论文。${excerpt.trim()?'请在本机重新粘贴节选。':''}在本机点击${full?'精读全文并排序':'GPT 初筛'}才会使用 ChatGPT 额度。</p><a class="btn primary" href="${ui.localURL}/#ideas/${e(encodeURIComponent(params.toString()))}" rel="noopener noreferrer" target="_blank">打开本机选题探索</a>`)
     }
     const params={topic:topic.trim(),references:refs.map(d=>lookup.get(d)),papers:catalog(),shelf,oa}
     const ext=params.references.filter(p=>p.journal==='EXT')
     const initial=exploreIdeas({...params,topic:params.topic||excerpt.slice(0,900)||ext[0]?.title})
     if(ext.length)initial.records=[...ext.map(paper=>({paper,reason:'自选参照 · 四刊题录以外'})),...initial.records]
     error=''
-    if(!useModel){apply(initial,false);return refresh('#topicDesk')}
+    if(!useModel){shortlist=null;apply(initial,false);return refresh('#topicDesk')}
     if(!ui.ready())return ui.info()
     if(!result)apply(initial,false)
     editing=false
+    if(full)return process('正在准备全文探索…',async(ask,signal,check)=>{
+      const run=pending
+      const progress=(message,stage)=>{
+        if(pending!==run)return
+        Object.assign(run,{message,stage})
+        refresh()
+      }
+      const output=await fullExploration({...ui,...params,excerpt:excerpt.trim(),refs:[...refs],limit,
+        initial:shortlist,preview:initial,ask,signal,check,progress,
+        checkpoint:value=>{
+          if(pending!==run)return
+          if(!value.fullText)shortlist=value
+          if(!result?.fullText||result.stale)apply(value,true)
+        }})
+      check()
+      return ()=>apply({...output,usage:{calls:run.calls,tokens:run.tokens,unknown:run.unknown}},true)
+    },true)
     return process('正在整理研究想法…',async(ask,signal,check)=>{
       const resultSet=await deepenIdeas({...params,initial,excerpt:excerpt.trim(),ask,check,
         progress:message=>{if(pending)pending.message=message;const el=$('#topicDesk .flowMessage');if(el)el.textContent=message},
         literature:(t,d)=>ui.literature(t,d,signal)})
       check()
-      return ()=>apply(resultSet,true)
+      return ()=>{shortlist=resultSet;apply(resultSet,true)}
     })
   }
   async function findDOI(){
@@ -252,6 +302,29 @@ export function topicDesk(ui){
     $('#topicPicks').innerHTML=referenceRows()
     $('#topicMatches').innerHTML=matches()
   }
+  async function viewEvidence(pos){
+    const [i,j]=pos.split(':').map(Number)
+    const anchor=result.ideas[i]?.evaluation?.evidence[j]
+    if(!anchor)return
+    const {doi,page,start,end,quote}=anchor
+    const p=lookup.get(doi)
+    if(!result.sample)return ui.evidence(doi,page,{start,end,quote})
+    const link=oa[doi]?.url
+    const href=link?.startsWith('https://')?link+'#page='+page:doiLink(p)
+    let original=''
+    if(local&&ui.examplePage){
+      try{
+        const copy=await ui.examplePage(i,j)
+        if(copy.doi===doi&&copy.page===page&&copy.text.slice(copy.start,copy.end)===copy.quote&&copy.quote.trim()){
+          original=`<div class="extracted">${e(copy.text.slice(0,copy.start))}<mark>${e(copy.quote)}</mark>${e(copy.text.slice(copy.end))}</div>`
+        }
+      }catch{}
+    }
+    if(!$('#topicDesk')||result?.ideas[i]?.evaluation?.evidence[j]!==anchor)return
+    ui.pop('核对示例原文',`<h3>${e(p.title)}</h3><p>PDF 第 ${page} 页 · ${e(anchor.reason)}</p>
+      <a href="${e(href)}" class="textLink" rel="noopener noreferrer" target="_blank">打开${link?'公开 PDF':'出版信息'} ${icon('arrow-up-right',15)}</a>${original}`,true)
+    $('#modal .extracted mark')?.scrollIntoView({block:'center'})
+  }
   document.addEventListener('submit',event=>{
     if(event.target.id!=='topicForm')return
     event.preventDefault()
@@ -274,6 +347,24 @@ export function topicDesk(ui){
     }
   })
   document.addEventListener('change',async({target:t})=>{
+    if(t.id==='readTarget'&&[2,3,4,5].includes(+t.value)){limit=+t.value;return}
+    if(local&&t.dataset?.fullDoi&&t.files?.length){
+      const doi=t.dataset.fullDoi
+      if(uploading||pending||shelf.has(doi)||!lookup.has(doi))return
+      if(!/\.pdf$/i.test(t.files[0].name))return toast('请提供有权使用的 PDF 全文。')
+      const el=$('#topicDesk')
+      uploading=true;t.disabled=true
+      try{
+        await ui.attach(doi,t.files[0],'用户导入 · 选题探索')
+        if(el===$('#topicDesk')){
+          if(editing)updatePicks()
+          else refresh()
+          toast('全文已存至本机。点击精读后才会交给 GPT。')
+        }
+      }catch(err){toast(err.message)}
+      finally{uploading=false;t.value='';t.disabled=false}
+      return
+    }
     if(t.id!=='topicUpload'||!t.files?.length)return
     const box=$('#topicExcerpt')
     uploading=true;t.disabled=true;box.disabled=true
@@ -292,6 +383,7 @@ export function topicDesk(ui){
     const [cmd,...parts]=key.split(':'),value=parts.join(':'),index=Number(value)
     if(cmd==='stop')return ui.stop()
     if(pending||uploading)return
+    if(!checkVersions()){refresh('#topicDesk');return}
     try{
       switch(cmd){
         case 'sample':invalidate();topic=$('#topicSeed').value=samples[index][1];$('#topicSeed').focus();break
@@ -300,6 +392,13 @@ export function topicDesk(ui){
         case 'use':add(value);refresh('#topicDesk');break
         case 'doi':await findDOI();break
         case 'deep':await compare(true);break
+        case 'rank':await compare(true,true);break
+        case 'inspect':{
+          const target=$('#topicCard'+index+' .rateReasons')
+          if(target)target.open=true
+          jump('#topicCard'+index);break
+        }
+        case 'proof':await viewEvidence(value);break
         case 'edit':case 'restore':editing=cmd==='edit';error='';refresh('#topicDesk');break
         case 'expand':{
           const all=[...document.querySelectorAll('.topicCard details')]
@@ -322,7 +421,7 @@ export function topicDesk(ui){
           edits[index]??=lines.reduce((s,x)=>s.length+x.length<600?s+'\n'+x:s,item.question.slice(0,600))
           picked=index;refresh('#topicChoice');break
         }
-        case 'cancel':picked=-1;refresh('.topicBoardHead');break
+        case 'cancel':picked=-1;refresh(result.fullText?'.rateBoard':'.topicBoardHead');break
         case 'continue':{
           const params=toResearch(result.ideas[picked],edits[picked],refs,lookup)
           register(params.getAll('ref').map(d=>lookup.get(d)))
@@ -337,11 +436,15 @@ export function topicDesk(ui){
     clearTimeout(timer)
     pending=null
     if(arg){
-      if(arg==='example'){
+      if(arg==='ranking'){
         topic=samples[0][1];refs=[example.records[0].paper.doi];excerpt=query=''
-        invalidate();apply(example,true)
+        invalidate();apply(rankedExample,true)
+      }else if(arg==='example'){
+        topic=samples[0][1];refs=[example.records[0].paper.doi];excerpt=query=''
+        invalidate();apply(example,true);shortlist=example
       }else{
         const fields=/^(?:topic|ref)=/.test(arg)?new URLSearchParams(arg):new URLSearchParams({topic:arg})
+        if([2,3,4,5].includes(Number(fields.get('limit'))))limit=Number(fields.get('limit'))
         if(fields.has('topic')){
           const next=fields.get('topic').slice(0,1500)
           if(next!==topic||fields.has('ref')){topic=next;refs=[];query=excerpt='';invalidate()}

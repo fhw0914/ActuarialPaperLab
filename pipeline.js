@@ -43,7 +43,7 @@ const defaults={challenge,discover,scrutinize,assess,manuscript,writePaper,readP
 const titleOf=body=>body.split('\n')[0].replace(/^#+\s*/,'').slice(0,140)
 const metadata=({title,journal,authors,date,doi,venue})=>({title,journal,authors,date,doi,venue})
 const asSource=(item,p)=>({reading:item.reading,pages:item.pages,paper:{...metadata(p),version:item.origin}})
-function validSource(item,p){
+export function validSource(item,p){
   const r=item?.reading
   return r?.doi===p.doi&&Array.isArray(item.pages)&&r.pageCount===item.pages.length&&
     Array.isArray(r.evidence)&&r.evidence.length>0&&

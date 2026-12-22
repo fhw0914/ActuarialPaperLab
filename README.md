@@ -2,6 +2,18 @@
 
 [网站首页](https://fhw0914.github.io/ActuarialPaperLab/) · [选题探索](https://fhw0914.github.io/ActuarialPaperLab/#ideas) · [研究写作](https://fhw0914.github.io/ActuarialPaperLab/#research) · [模拟审稿](https://fhw0914.github.io/ActuarialPaperLab/#review) · [四刊文库](https://fhw0914.github.io/ActuarialPaperLab/#library)
 
+## V13.0 通过全文比较选题
+
+[本机精读入口](http://127.0.0.1:8773/#ideas) · [查看车险迟报的推荐排序](https://fhw0914.github.io/ActuarialPaperLab/#ideas/ranking)
+
+1. 双击 `ActuarialLab.command`，打开本机选题探索。输入想法或挑选参照论文，设置精读目标（2–5 篇，默认 3 篇），点击「精读全文并排序」。公开站点可以浏览示例，实际精读使用这台 Mac 已登录的 ChatGPT 账号。
+2. GPT 先从四刊题录及扩展检索中提出候选问题，再按相关性获取公开全文。也可在参照论文旁补充已获授权的 PDF。导入文章节选只用于说明想法。GPT 会处理问题、节选、论文各页提取文本和阅读记录。外部学术检索使用关键词和 DOI。
+3. 精读按段调用模型，每页至少有一条引文通过原文位置检查才能计入全文。数学符号、图片和 OCR 质量仍需对照原件。每轮最多发起精读目标篇数八倍的阅读请求，另有检索、对照和评分请求。停止后已核实的分段保存在本机文库，重试可复用同一版本。刷新或关闭前请导出选题比较表。
+4. 每题至少需要两篇不同全文的有效定位才参与排序。点击题目看理论增量、研究难点、发表潜力、反例及验证建议。点击页码核对原文。评分范围为 1–5，推荐分采用 50% 理论创新、30% 发表潜力及 20% 可行性。可行性按 6 减研究难度计算。发表潜力仅用于比较研究价值和期刊适配度，没有校准为录用概率。
+5. 排序不会选中任何方向。你可以选任意题、改写研究问题，再确认进入研究设置，默认停在创新评估。已有明确选题也可以直接进入研究写作。
+
+车险示例沿用 V12 的三个问题，补充一篇奖惩等级转移研究。三篇 ASTIN Bulletin 全文共 69 页，逐页核对了 134 条定位。初筛时一项 Crossref 查询未完成，评分只针对本轮已读材料。公开示例发布题录、页码和评估意见。已保存本机示例证据时可查看高亮原文，公开版链接至出版方或开放副本。示例不会启动模型。
+
 ## V12.0 选题探索
 
 [打开本机选题探索](http://127.0.0.1:8773/#ideas) · [查看车险迟报示例](https://fhw0914.github.io/ActuarialPaperLab/#ideas/example)
@@ -154,6 +166,10 @@ node scripts/starter-test.mjs
 node scripts/ideas-test.mjs
 node scripts/ideation-test.mjs
 node scripts/topics-test.mjs
+node scripts/topic-sources-test.mjs
+node scripts/topic-reading-test.mjs
+node scripts/topic-ranking-test.mjs
+node scripts/topic-flow-test.mjs
 node scripts/anchor-test.mjs
 node scripts/innovation-test.mjs
 node scripts/workspace-test.mjs
