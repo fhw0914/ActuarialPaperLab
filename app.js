@@ -443,10 +443,15 @@ document.addEventListener('submit',e=>{
   e.preventDefault()
   if(e.target.id==='exploreForm'&&$('#seed').value.trim())go('ideas',$('#seed').value.trim())
 })
+function editionFiles(){
+  return `<div class="sectionBlock"><h3>V6 案例原始定稿</h3><p class="muted">保留原始图表与证明，后续编辑请另行导出当前稿。</p>
+    <div class="actions">${[['article.pdf','排版 PDF'],['article.tex','LaTeX'],['verification.pdf','核验附录'],['replication.zip','代码与数据']].map(([file,title])=>btn('edition:'+file,title,'btn sm')).join('')}</div></div>`
+}
 function exportOptions(){
   pop('导出稿件',`<p>LaTeX 源文件包含正文、公式与现有书目，可用 XeLaTeX 或 Tectonic 编译。${studio.local?'PDF 由本机离线排版，英文稿效果最佳。':'选择打印后可存储为 PDF。'}</p>
     <div class="actions">${studio.local?btn('quickPDF',icon('download')+' 下载 PDF','btn primary'):''}
       ${btn('quickTex',icon('file-text')+' LaTeX 源文件 (.tex)') }${btn('print',icon('printer')+' 打印 / PDF')}</div>
+    ${studio.local&&current.edition?editionFiles():''}
     <p>请核对复杂公式。超出支持范围的数学命令会显示为原文。</p>
     <div class="actions">${current.study?.experiment?btn('replicate','模拟代码与数据 (.zip)')+btn('figure','矢量图 (.svg)'):''}${btn('md','Markdown') }${current.report?btn('reportMD','评阅报告'):''}${current.study?btn('studyMD','创新性判断'):''}</div>`)
 }
@@ -486,6 +491,7 @@ function showPanel(d,idx=d.panel?.length-1){
     ${r.response?`<p class="tip">${esc(r.response)}</p>`:''}
     ${same&&rows.length?btn('panelIssues:'+idx,'将已定位意见带入评阅栏','btn sm'):''}`:
     `<div class="seats">${Object.keys(lenses).map(k=>`<div class="seat">${journalTag(k)} ${lenses[k]}</div>`).join('')}</div>`}
+    ${studio.local&&d.edition?editionFiles():''}
     ${links?`<details class="sectionBlock"><summary>近邻全文与核查边界 · ${d.dossier.length} 项</summary>${links}</details>`:''}
     <p class="muted">${useGPT()?`开始后将发送当前正文与关联的证据给 OpenAI，使用本机 ChatGPT 账号额度。还需 ${4-n} 次请求，每份意见单独保存。`:'需要在本机工作台启用 ChatGPT 后运行。'}</p>
     <div class="actions">${useGPT()?btn('panelRun',n?'继续未完成的会审':'用当前稿开始新一轮','btn primary'):btn('usagePanel','连接本机工作台')}
@@ -696,6 +702,7 @@ async function handle(action,v){
       download(d.title+'-创新性判断.md',out.join('\n\n'));modal.close();break
     }
     case 'quickTex':case 'quickPDF':await exportManuscript(v?docs.find(x=>x.id===v):d,action==='quickPDF');break
+    case 'edition':download(v,await studio.edition(v));break
     case 'export':exportOptions();break
     case 'md':download(d.title+'.md',d.body);modal.close();break
     case 'reportMD':download(d.title+'-评阅.md',reportText(d.report));modal.close();break

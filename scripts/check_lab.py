@@ -72,8 +72,11 @@ try:
             assert request('GET','/'+name)[0]==200
         for path in ['/.local/v6-example.json','/.local/v5-example.json','/.local/v4-example.json','/.local/example.json','/.env','/../scripts/lab.py','/scripts/export_pdf.py']:
             assert request('GET',path)[0]==404
-    for name in ('case6','case5','case4','expand','scenarios','simulate','reproduce'):
+    for name in ('edition','case6','case5','case4','expand','scenarios','simulate','reproduce'):
         assert request('POST','/lab/'+name,{'test':1},**{'X-Lab-Session':'bad'})[0]==403
+    with patch('lab.CASE6', lab.ROOT/'app.js'),patch('lab.EDITION',lab.ROOT):
+        for name in ['app.js','../app.js',None,{'bad':True}]:
+            assert request('POST','/lab/edition',{'file':name})[0]==404
     assert 'paired' in json.loads(request('POST','/lab/scenarios',{'test':1})[1])
     with patch('expand.expand',return_value={'papers':[]}) as search:
         assert request('POST','/lab/expand',{'terms':['tail dependence'],'seeds':[]})[0]==200

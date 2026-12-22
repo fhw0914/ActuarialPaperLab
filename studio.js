@@ -73,7 +73,7 @@ async function post(route,body,signal){
     const error=await res.json().catch(()=>({}))
     throw new Error(error.error||(res.status===403?'本机服务已重启，请刷新后继续。':'请求失败，请重试。'))
   }
-  return ['pdf','typeset','reproduce'].includes(route)?res.blob():res.json()
+  return ['pdf','typeset','reproduce','edition'].includes(route)?res.blob():res.json()
 }
 function stop(){
   if(active){
@@ -369,6 +369,7 @@ export const studio={
   study:x=>flow.study(x),
   clearStudy:id=>flow.forget(id),
   bundle:result=>post('reproduce',{result}),
+  edition:file=>post('edition',{file}),
   pdf:body=>post('typeset',{body}),
   get local(){return isMacLab},
   get busy(){return !!active},

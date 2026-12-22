@@ -19,6 +19,9 @@ ROOT = Path(__file__).resolve().parent.parent
 EXAMPLE = ROOT / '.local' / 'example.json'
 CASE = ROOT / '.local' / 'v3-example.json'
 CASE6 = ROOT / '.local' / 'v6-example.json'
+EDITION = ROOT / '.local' / 'V6' / 'output'
+EDITION_TYPES = {'article.pdf':'application/pdf','article.tex':'text/plain',
+                 'replication.zip':'application/zip','verification.pdf':'application/pdf'}
 CASE5 = ROOT / '.local' / 'v5-example.json'
 CASE4 = ROOT / '.local' / 'v4-example.json'
 HOST, PORT = '127.0.0.1', 8773
@@ -175,6 +178,11 @@ class Lab(BaseHTTPRequestHandler):
                 return self.send_data(200,{})
             if self.path=='/lab/run':
                 return self.send_data(200,run(obj.get('prompt'),job,obj.get('stage')))
+            if self.path=='/lab/edition' and CASE6.is_file():
+                name=obj.get('file')
+                if not isinstance(name,str) or name not in EDITION_TYPES or not (EDITION/name).is_file():
+                    return self.send_data(404,{'error':'本机未找到对应的案例附件。'})
+                return self.send_data(200,(EDITION/name).read_bytes(),EDITION_TYPES[name])
             if self.path=='/lab/case6' and CASE6.is_file():
                 return self.send_data(200,CASE6.read_bytes())
             if self.path=='/lab/case5' and CASE5.is_file():
