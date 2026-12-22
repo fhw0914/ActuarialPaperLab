@@ -220,6 +220,13 @@ assert.equal(restored,article)
 const reviseConfig = {mode:'revise',text:article,sources:two,selected:[{...issue,quote:'A unit contract'}]}
 const safe = await writePaper(reviseConfig,async () => answer({edits:[{before:'A unit contract',after:'A capped contract'}]}))
 assert.equal(safe,article.replace('A unit contract','A capped contract'))
+const displayed=article.replace('## 5.', '<!-- actuarial-simulation -->\n\nTable 1\n\n<!-- /actuarial-simulation -->\n\n## 5.')
+const heading=displayed.match(/^## 5\..+/m)[0]
+const withChart=await writePaper({...reviseConfig,text:displayed},async()=>answer({edits:[
+  {before:'A unit contract',after:'A capped contract'},
+  {before:heading,after:'<svg xmlns="http://www.w3.org/2000/svg"></svg>\n\nFigure 1\n\n'+heading}
+]}))
+assert.equal(withChart,displayed.replace('A unit contract','A capped contract'))
 await assert.rejects(writePaper(reviseConfig,async () => answer({edits:[{before:'Proof. Take a minimum.',after:'Undemonstrated.'}]})),/证明/)
 await assert.rejects(writePaper(reviseConfig,async () => answer({edits:[{before:'## 2. Model and benchmark',after:'Removed'}]})),/章节/)
 await assert.rejects(writePaper(reviseConfig,async () => answer({edits:[{before:paper2.title,after:'Other title'}]})),/书目/)

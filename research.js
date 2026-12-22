@@ -357,6 +357,7 @@ Return the complete revised text, never just the changed passages or an explanat
 
 const patchTask = researchRules + `
 The region between <!-- actuarial-simulation --> and <!-- /actuarial-simulation --> is immutable output of a local program. Never alter its table, parameters or caption. Discuss inconsistencies separately and do not invent replacement results.
+The chart is already drawn from the table at display and PDF export time. Never add a second version, a placeholder, SVG, HTML, image links or drawing instructions even if a reviewer asks to draw the chart.
 If partCount is 1, this is the entire manuscript. Otherwise this is one fragment of a long manuscript.
 Apply only selected review items that clearly concern this text. Prefer the smallest sufficient changes.
 Preserve unchanged material, citations, numbering, cross-references, adverse results and caveats. Use direct
@@ -385,7 +386,7 @@ function issuesFrom(raw, manuscript, sources) {
 function applyEdits(raw, text, sources, used) {
   const result = decode(raw)
   if (!Array.isArray(result.edits)) throw new Error('未收到可核查的分段修订。')
-  const changes = result.edits.map(({before,after}) => {
+  const changes = result.edits.flatMap(({before,after}) => {
     if (typeof before !== 'string' || !before.trim() || typeof after !== 'string' || !after.trim()) {
       throw new Error('分段修订缺少原文或替换文字。')
     }
@@ -393,7 +394,11 @@ function applyEdits(raw, text, sources, used) {
     if (start < 0 || text.lastIndexOf(before) !== start || before === text) {
       throw new Error('分段修订无法唯一定位原句，原稿保持不变。')
     }
-    return {start,end:start+before.length,after:align(after,sources,text,used)}
+    // A suggested duplicate drawing attached to an otherwise unchanged
+    // heading must not replace a chart generated from the verified data.
+    if(text.includes('<!-- actuarial-simulation -->') && /^## [^\n]+$/.test(before) &&
+        after.endsWith('\n'+before) && /^\s*<svg\b/i.test(after) && /<\/svg>/i.test(after))return []
+    return [{start,end:start+before.length,after:align(after,sources,text,used)}]
   }).sort((a,b) => a.start-b.start)
   let output = '', cursor = 0
   for (const change of changes) {
