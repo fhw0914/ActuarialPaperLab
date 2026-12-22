@@ -80,6 +80,18 @@ for(const change of [
   assert.equal(calls,2)
 }
 const badProof={...second,argument:{page:1,quote:'This argument belongs to another result.'}}
+for(const valid of [true,false]){
+  let count=0
+  const fixed=await run(async prompt=>{
+    if(++count===1)return answer({...verdict,comparison:'[S1:E100] [S2:E1]'})
+    const input=JSON.parse(prompt.split('\nINPUT_JSON\n')[1])
+    assert.deepEqual(Object.keys(input.fields),['comparison'])
+    assert.ok(!input.evidence.some(e=>e.id==='S1:E2'))
+    return answer({verdict:'advance',fields:{comparison:valid?verdict.comparison:'[S1:E2] [S2:E1]',plan:'wrong'}})
+  })
+  assert.equal(fixed.verdict,valid?'conditional':'hold')
+  assert.equal(fixed.plan,verdict.plan)
+}
 assert.equal((await run(async()=>answer({...verdict,rows:[row,badProof]}))).verdict,'hold')
 for(const comparison of ['[S1:E2] [S2:E1]','[S1:E1] [N1]','[S1:E100] [S2:E1]','[S1:E1]']){
   assert.equal((await run(async()=>answer({...verdict,comparison}))).verdict,'hold')
