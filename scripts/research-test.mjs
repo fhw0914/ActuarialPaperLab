@@ -224,6 +224,7 @@ const displayed=article.replace('## 5.', '<!-- actuarial-simulation -->\n\nTable
 const heading=displayed.match(/^## 5\..+/m)[0]
 const withChart=await writePaper({...reviseConfig,text:displayed},async()=>answer({edits:[
   {before:'A unit contract',after:'A capped contract'},
+  {before:'Proof. Take a minimum.',after:''},
   {before:heading,after:'<svg xmlns="http://www.w3.org/2000/svg"></svg>\n\nFigure 1\n\n'+heading}
 ]}))
 assert.equal(withChart,displayed.replace('A unit contract','A capped contract'))

@@ -362,6 +362,7 @@ If partCount is 1, this is the entire manuscript. Otherwise this is one fragment
 Apply only selected review items that clearly concern this text. Prefer the smallest sufficient changes.
 Preserve unchanged material, citations, numbering, cross-references, adverse results and caveats. Use direct
 academic English. Return ONLY JSON {"edits":[{"before":"literal contiguous text","after":"replacement"}]}.
+Use only nonempty replacements. Deletion-only suggestions are not applied. Preserve source locators.
 Use unique, non-overlapping exact before spans from text, preserving whitespace. Never replace the entire
 text. Preserve all headings, proof details and the bibliography. Do not touch existing references.
 Escape mathematical backslashes, double quotes and newlines in JSON. If no justified local change can be
@@ -387,13 +388,16 @@ function applyEdits(raw, text, sources, used) {
   const result = decode(raw)
   if (!Array.isArray(result.edits)) throw new Error('未收到可核查的分段修订。')
   const changes = result.edits.flatMap(({before,after}) => {
-    if (typeof before !== 'string' || !before.trim() || typeof after !== 'string' || !after.trim()) {
+    if (typeof before !== 'string' || !before.trim() || typeof after !== 'string') {
       throw new Error('分段修订缺少原文或替换文字。')
     }
     const start = text.indexOf(before)
     if (start < 0 || text.lastIndexOf(before) !== start || before === text) {
       throw new Error('分段修订无法唯一定位原句，原稿保持不变。')
     }
+    // Keep the original paragraph on a deletion-only suggestion. All other
+    // edits still pass the citation, overlap, structure and experiment gates.
+    if(!after.trim())return []
     // A suggested duplicate drawing attached to an otherwise unchanged
     // heading must not replace a chart generated from the verified data.
     if(text.includes('<!-- actuarial-simulation -->') && /^## [^\n]+$/.test(before) &&
