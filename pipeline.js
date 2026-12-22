@@ -1,20 +1,28 @@
-// One user action starts the whole workflow. Checkpoints contain DOI identifiers,
-// never copies of PDFs. A manuscript lives in the normal, versioned document store.
-import {challenge,nextQuestion,rollForward} from './evolution.js'
+// Research stops at an evidence report by default. Checkpoints retain DOI
+// identifiers and short locators. Manuscripts live in the versioned store.
+import {challenge,nextQuestion,rollForward,innovationReport} from './evolution.js'
 import {broaden,register,adjust} from './frontier.js'
 import {scrutinize} from './theorem.js'
 import {planExperiment} from './numerical.js'
 import {discover} from './discovery.js'
 import {assess, manuscript, writePaper, readPaper} from './research.js'
 
-export const phases=['扩展检索','全文精读','定理对照','理论推导','模拟与写作','逐轮评改','导出稿件']
-export function createJob(topic,limit=3,rounds=2,journal='',cycles=0){
+export const phases=['扩展检索','全文精读','理论评估','理论推导','算例与写作','逐轮评改','导出稿件']
+export function createJob(topic,limit=3,rounds=0,journal='',cycles=0,{stopAfterAssessment=true,numerical=false}={}){
   topic=topic.trim()
   if(!topic||topic.length>600)throw new Error('请输入研究方向，最多 600 字。')
-  if(![0,3,5,10].includes(cycles)||![2,3,4,5,6].includes(limit)||![1,2,3].includes(rounds)||!['','ASTIN','IME','NAAJ','SAJ'].includes(journal))
+  if(![0,3,5,10].includes(cycles)||![2,3,4,5,6].includes(limit)||![0,1,2,3].includes(rounds)||!['','ASTIN','IME','NAAJ','SAJ'].includes(journal)||
+    typeof stopAfterAssessment!=='boolean'||typeof numerical!=='boolean')
     throw new Error('请检查研究设置。')
   return {id:crypto.randomUUID(),topic,limit,rounds,journal,when:Date.now(),step:0,status:'running',
-    version:5,cycles,history:[],direction:topic,external:[],terms:[],matches:[],candidates:[],read:[],skipped:[],calls:0,tokens:0,completed:0}
+    version:7,stopAfterAssessment,numerical,cycles,history:[],direction:topic,external:[],terms:[],matches:[],candidates:[],read:[],skipped:[],calls:0,tokens:0,completed:0}
+}
+export function continueToDraft(job){
+  if(job?.version!==7||job.status!=='assessed'||!job.innovation?.canDraft||job.docId)
+    throw new Error('当前报告尚不能进入写作，请先核对理论评估与全文依据。')
+  job.stopAfterAssessment=false
+  job.status='running'
+  return job
 }
 const defaults={challenge,discover,scrutinize,assess,manuscript,writePaper,readPaper}
 const titleOf=body=>body.split('\n')[0].replace(/^#+\s*/,'').slice(0,140)
@@ -42,12 +50,13 @@ export async function runPipeline(job,io,engine=defaults){
     check()
     return result
   }
-  if(['done','hold'].includes(job.status))return job
+  if(['done','hold','assessed'].includes(job.status))return job
   job.status='running'
   const {limit,rounds}=job
-  const v5=job.version===5
+  const v7=job.version===7
+  const v5=v7||job.version===5
   const v4=v5||job.version===4&&!!io.expand
-  if(v5&&!io.expand)throw new Error('请使用 V5 本机工作台继续查新。')
+  if(job.version===5&&!io.expand)throw new Error('请使用 V5 本机工作台继续查新。')
   if(v4){
     register(job.external,index,oa)
     io.register?.(job.external)
@@ -83,7 +92,7 @@ export async function runPipeline(job,io,engine=defaults){
     return asSource(item,p)
   })
   verified()
-  if(!job.assessment && job.candidates.length>=2){
+  if(!job.assessment && job.candidates.length>=(v7?1:2)){
     for(const doi of job.candidates){
       if(job.read.length>=limit)break
       if(job.read.some(r=>r.doi===doi)||job.skipped.some(s=>s.doi===doi))continue
@@ -134,16 +143,28 @@ export async function runPipeline(job,io,engine=defaults){
     check()
   }
   if(v4&&!job.assessment)job.assessment={verdict:'hold',title:topic,comparison:'可精读的近邻文献少于两篇。',
-    challenge:'无法核查两篇独立的定理和证明。',gap:'请扩大查找与本问题具有相同约束或证明方法的研究。',rows:[]}
+    challenge:'无法核查两篇独立的定理和证明。',gap:'请扩大查找与本问题具有相同约束或证明方法的研究。',
+    plan:'补充相关全文及证明附录，先核对基准命题的条件与边界，再决定是否写作。',rows:[]}
   if(v5){
     const turn=job.history.length+1
     const viable=['advance','conditional'].includes(job.assessment.verdict)
+    if(v7&&job.step<2)step(2,'根据已读全文与未完成的检索整理核查范围…')
     if(viable&&!job.critique){
       step(2,'第 '+turn+' 轮 · 独立复核理论增量、关键证明与最强反例…')
       job.critique=await (engine.challenge||challenge)(job,verified(),call('propose'),index)
       check()
     }
-    if(!viable||job.critique.verdict!=='pass'){
+    if(v7){
+      job.innovation=innovationReport(job,verified())
+      if(job.innovation.canDraft&&job.stopAfterAssessment){
+        job.status='assessed'
+        step(2,'理论评估已完成。请核对原文、证明思路与适用边界后决定是否撰写英文稿。')
+        return job
+      }
+      if(!job.innovation.canDraft&&!job.cycles)return hold(job.innovation.summary)
+    }
+    const approved=v7?job.innovation.canDraft:viable&&job.critique.verdict==='pass'
+    if(!approved){
       step(2,'第 '+turn+' 轮未通过，保留异议并调整研究问题…')
       const next=await nextQuestion(job,call('propose'))
       check()
@@ -181,24 +202,35 @@ export async function runPipeline(job,io,engine=defaults){
     step(3,'组织英文论文与数学论证…')
     job.sections??={}
     const experiment=async core=>{
+      if(job.numericalNote)return null
       if(!job.experiment){
         step(4,'根据模型与命题设计实验，调用本机 Python 运行 Monte Carlo 模拟…')
-        const catalog=await io.scenarios()
-        job.experiment=await planExperiment({...params,core,catalog},call('design'),io.simulate)
+        const catalog=await io.scenarios?.()
+        check()
+        try{
+          if(v7&&(!catalog||!Object.keys(catalog).length||!io.simulate))throw new Error('未配置适用的模拟引擎。')
+          job.experiment=await planExperiment({...params,core,catalog},call('design'),io.simulate)
+        }catch(e){
+          check()
+          if(!v7||!/^模拟方案未匹配正文|^模拟未能通过参数核验|^未配置适用的模拟引擎/.test(e.message))throw e
+          job.numericalNote='未执行模拟，改用解析推导与假设算例。'+e.message.replace('已保留原有进度。','')
+          step(4,job.numericalNote)
+          return null
+        }
         check()
         step(4,'模拟已完成。正在对照数值结果与理论基准…')
       }
       return job.experiment
     }
-    const body=await engine.manuscript({...params,sections:job.sections,experiment:v4?experiment:null},
-      call('draft'),line=>step(job.experiment?4:3,line))
+    const body=await engine.manuscript({...params,sections:job.sections,experiment:v4&&(!v7||job.numerical)?experiment:null},
+      call('draft'),line=>step(job.experiment||v7&&job.sections.core?4:3,line))
     check()
     const refs=job.read.map(r=>r.doi)
     delete job.sections
     job.docId=job.id
     job.doc={id:job.id,time:Date.now(),body,title:titleOf(body),journal,lang:'en',topic,
       versions:[{time:Date.now(),body,label:'英文初稿'}],selected:[],round:0,deep:true,refs,requiredRefs:[...refs],
-      study:{assessment:job.assessment,critique:job.critique,history:job.history,external:job.external,searchLog:job.searchLog,
+      study:{assessment:job.assessment,critique:job.critique,innovation:job.innovation,numericalNote:job.numericalNote,history:job.history,external:job.external,searchLog:job.searchLog,
         originalTopic:job.topic,direction:topic,skipped:job.skipped,experiment:job.experiment,firstAssessment:job.firstAssessment,terms:job.terms,read:job.read,nearby:job.matches.filter(d=>!refs.includes(d)).slice(0,15)}}
     job.savedAt=job.doc.time
     save(job,true)
@@ -236,6 +268,7 @@ export async function runPipeline(job,io,engine=defaults){
     checkpoint()
   }
   job.status='done'
-  step(6,'已完成 '+d.round+' 轮评阅、'+job.completed+' 轮修订。'+(job.completed<rounds?'本轮没有可自动采纳的新意见，提前结束。':'')+'请核查证明与引用后再使用。')
+  step(6,rounds===0?'英文初稿已生成，未自动评阅或修订。请核查证明与引用后再使用。':
+    '已完成 '+d.round+' 轮评阅、'+job.completed+' 轮修订。'+(job.completed<rounds?'本轮没有可自动采纳的新意见，提前结束。':'')+'请核查证明与引用后再使用。')
   return job
 }

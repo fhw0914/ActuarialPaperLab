@@ -206,6 +206,25 @@ assert.ok(article.includes('## References'))
 assert.ok(article.includes(paper.doi) && article.includes(paper2.doi))
 assert.equal((article.match(/## References/g)||[]).length,1)
 assert.ok(!article.includes('[S2:E1]'))
+// V7 can carry the actual counterexample and comparison through a theory-only
+// manuscript. Even an optional design that returns no match cannot invent data.
+for(const experiment of [null,async()=>null]){
+  const theory={...config,critique:{counterexample:'Adverse limit when the delay is zero.'},
+    assessment:{...config.assessment,rows:[{source:1,name:'Theorem 1',proof:'A synthetic step.'}]},
+    sections:{},experiment}
+  const checked=await manuscript(theory,async prompt=>{
+    const {stage,assessment}=input(prompt)
+    assert.equal(assessment.independentChallenge.counterexample,theory.critique.counterexample)
+    assert.equal(assessment.proofComparison[0].proof,'A synthetic step.')
+    if(stage!=='core'||!experiment)assert.match(prompt,/No experiment was executed/)
+    assert.doesNotMatch(prompt,/Leave sampling design to the executed experiment/)
+    return sections[stage]
+  })
+  assert.equal(checked,article)
+}
+await assert.rejects(manuscript({...config,sections:{}},async()=>{
+  return sections.core+'\nWe ran a Monte Carlo experiment with 1,000 replicates.'
+}),/未经执行/)
 const partial={}
 await assert.rejects(manuscript({...config,sections:partial},async prompt=>{
   if(input(prompt).stage!=='core')throw new Error('pause')

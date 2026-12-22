@@ -183,7 +183,12 @@ Use hold for insufficient evidence, an unresolved close duplicate, inadequate pr
 Only if two or more independently grounded rows demonstrate a nontrivial change, a precise proposition
 and credible proof or counterexample, conditional may authorise a LIMITED working paper with independent
 priority checks still open. Reserve advance for the strongest fully supported within-sample comparison.
-Give the strongest rebuttal in challenge. In plan include the mathematical argument and a falsifiable test.
+In gap, identify which pieces of the closest papers can be combined, exactly where combining them
+breaks down, and which additional argument is needed. If the combination is immediate, use hold.
+Give the strongest rebuttal in challenge. In plan explicitly map the proposed statement to the closest
+verified results, specify which assumptions change, the missing proof step and how to establish it,
+the actuarial decision affected and a falsifiable boundary case or counterexample. An exact analytic
+comparison is sufficient. Do not require simulation, presume a previous project or report unrun results.
 For hold supply a concrete adjacent nextTopic changing a mechanism, information set or estimand and stating
 a falsifiable result, plus 3 to 6 short English search phrases. Restate the objective and key assumptions so
 the next question is self-contained. Do not switch fields or merely rename symbols.
@@ -250,8 +255,8 @@ function fallback(topic, reason) {
     gap:'尚不能确定候选结论是否由已有定理直接推出。',
     challenge:'需要至少两篇不同论文中能够逐字定位的命题与证明片段。未读题名不能代替推导。',
     plan:'请补充含证明或附录的全文，核对最接近的条件、结论和推理步骤。',
-    rows:[], template:true, nextTopic:'围绕“'+focus+'”，将决策时可见的个体信息限制为组合汇总量。能否构造两组汇总分布相同、最优保险决策不同的模型，并给出恢复识别的充分条件？',
-    terms:[query || 'actuarial insurance models','partial identification insurance','aggregate risk optimal decisions']
+    rows:[], template:true, nextTopic:'围绕“'+focus+'”，补充与原问题最接近的基准定理和证明，再检验改变哪一项条件会改变精算决策。',
+    terms:[query || 'actuarial insurance models']
   }
 }
 

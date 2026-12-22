@@ -145,7 +145,9 @@ export async function broaden({job,index,io,ask,step,check,discover}){
   }
   if(!query.external){
     step(0,'第 '+turn+' 轮 · 扩大到其他期刊和引文邻居，按 DOI 去重…')
-    const response=await io.expand(query.terms,query.seeds)
+    const response=job.version===7&&!io.expand?
+      {papers:[],warnings:['本次只检索本地文献库，未扩展到外部题录。']}:
+      await io.expand(query.terms,query.seeds)
     check()
     query.external=externalRecords(response.papers||[])
     query.providers=response.providers||[]
@@ -172,6 +174,14 @@ export async function broaden({job,index,io,ask,step,check,discover}){
   if(newcomer&&readable.indexOf(newcomer)>=job.limit){
     readable.splice(readable.indexOf(newcomer),1)
     readable.splice(job.limit-1,0,newcomer)
+  }
+  // Preserve the threat ranking in searchLog. Reserve the first comparison
+  // pair for relevant four-journal full texts before outside supplements.
+  if(job.version===7){
+    const primary=readable.filter(d=>['ASTIN','IME','NAAJ','SAJ'].includes(index.get(d)?.journal))
+    const pair=primary.slice(0,2)
+    if(newcomer&&job.limit===2&&pair.length===2&&pair.every(d=>read.has(d)))pair[1]=newcomer
+    readable.splice(0,readable.length,...unique([...pair,...readable]))
   }
   job.candidates=readable.slice(0,job.limit+10)
   const rankedSet=new Set(job.matches)

@@ -100,7 +100,9 @@ function setup({count=5,limit=3,rounds=2,journal='',verdict='advance',missing=[]
 
 assert.throws(()=>createJob('   '))
 assert.throws(()=>createJob(topic,1,2))
-assert.throws(()=>createJob(topic,3,0))
+assert.equal(createJob(topic).rounds,0)
+assert.equal(createJob(topic,3,0).rounds,0)
+assert.throws(()=>createJob(topic,3,-1))
 assert.throws(()=>createJob(topic,3,2,'unknown'))
 assert.equal(phases.length,7)
 

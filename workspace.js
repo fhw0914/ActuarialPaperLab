@@ -1,0 +1,167 @@
+// A reader report contains its own frozen submission. Editing/deleting a draft
+// does not modify the report. Only failed IndexedDB writes need a local backup.
+export async function openWorkspace(onError=()=>{}){
+  let db
+  const names=['projects','reports']
+  try{
+    db=await new Promise((resolve,reject)=>{
+      const req=indexedDB.open('ActuarialLabWork',1)
+      req.onupgradeneeded=()=>names.forEach(n=>req.result.createObjectStore(n,{keyPath:'id'}))
+      req.onsuccess=()=>resolve(req.result)
+      req.onerror=()=>reject(req.error)
+    })
+  }catch{}
+  const archive=async name=>{
+    const rows=new Map(),pending=new Map(),deleting=new Set(),retired=new Set()
+    const fallback='apl-work-'+name
+    const copies=()=>{
+      const data=JSON.parse(localStorage.getItem(fallback)||'[]')
+      if(!Array.isArray(data))throw new Error('备份记录无法读取。')
+      return data
+    }
+    function updateCopy(id,item=null,through=Infinity){
+      const old=copies()
+      if(old.some(x=>x.id===id&&(x.updated>through||x.deleted&&item&&!item.deleted)))return false
+      const rest=old.filter(x=>x.id!==id)
+      if(item)rest.push(item)
+      else if(old.length===rest.length)return true
+      if(rest.length)localStorage.setItem(fallback,JSON.stringify(rest))
+      else localStorage.removeItem(fallback)
+      return true
+    }
+    function commit(action,value){
+      return new Promise((resolve,reject)=>{
+        const tx=db.transaction(name,'readwrite')
+        tx.onabort=()=>reject(tx.error)
+        tx.oncomplete=()=>resolve()
+        tx.objectStore(name)[action](value)
+      })
+    }
+    if(db)try{
+      const items=await new Promise((resolve,reject)=>{
+        const req=db.transaction(name).objectStore(name).getAll()
+        req.onsuccess=()=>resolve(req.result)
+        req.onerror=()=>reject(req.error)
+      })
+      for(const item of items)rows.set(item.id,item)
+    }catch{onError('无法读取历史记录，请检查浏览器存储。')}
+    let localAvailable=true
+    try{
+      for(const item of copies()){
+        if(!item?.id)continue
+        if(item.deleted){
+          // Only the id was retained when IndexedDB could not be opened.
+          // Complete that deletion before allowing an old private copy to reappear.
+          retired.add(item.id)
+          rows.delete(item.id)
+          if(db)try{
+            await commit('delete',item.id)
+            updateCopy(item.id)
+          }catch{onError('部分旧记录仍待从浏览器存储中删除。')}
+        }else if(!rows.has(item.id)||rows.get(item.id).updated<=item.updated)rows.set(item.id,item)
+      }
+    }catch{
+      localAvailable=false
+      if(!db)onError('浏览器存储不可用，记录仅在本页保留。')
+    }
+    async function persist(item){
+      if(db)try{
+        await commit('put',item)
+        // An older transaction must never erase a newer fallback checkpoint.
+        if(localAvailable)try{updateCopy(item.id,null,item.updated)}catch{
+          onError('已保存记录，但未能清理旧备份。')
+        }
+        return true
+      }catch{}
+      try{
+        if(!updateCopy(item.id,item,item.updated)){
+          onError('其他窗口已更新或删除记录，本次更改尚未保存。')
+          return false
+        }
+        localAvailable=true
+        return true
+      }catch{
+        onError('存储空间不足，本页记录尚未保存，请先导出。')
+        return false
+      }
+    }
+    return {
+      list:()=>[...rows.values()].sort((a,b)=>b.updated-a.updated),
+      get:id=>rows.get(id),
+      // A second tab may have completed or removed a paused review since
+      // this page loaded. Check both durable stores before charging for it.
+      async isCurrent(id){
+        await pending.get(id)
+        if(!rows.has(id)||deleting.has(id))return false
+        let latest
+        try{
+          if(db)latest=await new Promise((resolve,reject)=>{
+            const req=db.transaction(name).objectStore(name).get(id)
+            req.onsuccess=()=>resolve(req.result)
+            req.onerror=()=>reject(req.error)
+          })
+          if(localAvailable){
+            const backup=copies().find(x=>x.id===id)
+            if(backup?.deleted)return false
+            if(backup&&(!latest||latest.updated<=backup.updated))latest=backup
+          }
+        }catch{throw new Error('无法核对最新记录，请检查浏览器存储后再试。')}
+        return !!latest&&latest.updated===rows.get(id)?.updated
+      },
+      save(item){
+        if(!item?.id)throw new Error('缺少记录编号。')
+        const id=item.id
+        if(deleting.has(id)||retired.has(id))throw new Error('记录已删除或正在删除，已停止保存。')
+        const updated=Math.max(Date.now(),(rows.get(id)?.updated||0)+1)
+        const saved={...(name==='reports'?structuredClone(item):item),updated}
+        rows.set(id,saved)
+        const write=persist(saved)
+        pending.set(id,write)
+        write.then(()=>{if(pending.get(id)===write)pending.delete(id)})
+        return write
+      },
+      async remove(id){
+        if(deleting.has(id))throw new Error('正在删除，请稍候。')
+        if(!rows.has(id))return
+        deleting.add(id)
+        try{
+          await pending.get(id)
+          if(db)await commit('delete',id)
+          // A failed IndexedDB deletion cannot be replaced by a successful
+          // localStorage write. Keep the record accessible for a retry.
+          if(localAvailable)updateCopy(id,db?null:{id,deleted:true})
+          else if(db)onError('已清除主记录，但无法确认浏览器中是否存在旧备份。')
+          rows.delete(id)
+          retired.add(id)
+          if(!db&&localAvailable)onError('已清除本地备份。主存储恢复时将清除可能存在的旧副本。')
+        }catch{
+          throw new Error('未能从浏览器中完整删除记录，请稍后重试。')
+        }finally{deleting.delete(id)}
+      }
+    }
+  }
+  const [projects,reports]=await Promise.all(names.map(archive))
+  return {projects,reports}
+}
+
+export function innovationReport(job,lookup){
+  const lines=['# 研究与理论创新评估',job.originalTopic||job.topic,'各项判断限于核对过的文献。未核得的全文及未证明的结论需另行确认。']
+  for(const [index,step] of [...(job.history||[]),job].entries()){
+    const {assessment:a,critique:c,innovation:k,read=[],searchLog:s}=step
+    lines.push('## 第 '+(index+1)+' 轮',step.direction||step.topic||a?.title,
+      k?'**'+k.label+'**　'+k.summary:null)
+    for(const v of k?.dimensions||[])lines.push('### '+v.name+' · '+v.label,v.detail)
+    if(a){
+      lines.push('### 研究问题',a.title,'### 已有结论',a.comparison,'### 理论增量',a.gap,'### 反例与限制',a.challenge,'### 推导计划',a.plan)
+      for(const x of a.rows||[])lines.push('### S'+x.source+' · '+x.name+' · '+x.relation,x.assumptions,
+        x.claim+' (p. '+x.statement.page+')',x.proof+' (p. '+x.argument.page+')',x.delta)
+    }
+    if(c)lines.push('### 反方核验',c.reason,c.contribution,c.counterexample,c.nextTopic)
+    if(step.terms?.length)lines.push('### 检索词',step.terms.join(' / '))
+    if(read.length)lines.push('### 已读全文',...read.map(({doi,origin,pages},i)=>
+      'S'+(i+1)+' · '+(lookup.get(doi)?.title||doi)+' · '+origin+' · '+pages+' 页　https://doi.org/'+doi))
+    if(s?.ranking)lines.push('### 检索记录',...(s.warnings||[]),...s.ranking.map(p=>p.doi+'　'+p.reason))
+    if(step.skipped?.length)lines.push('### 未完成全文核验',...step.skipped.map(x=>x.doi+'　'+x.reason))
+  }
+  return lines.filter(Boolean).join('\n\n')
+}

@@ -14,6 +14,7 @@ const source=i=>{
 const papers=Array.from({length:12},(_,i)=>({title:'Test '+i,doi:source(i).doi,journal:'IME',date:'2020',authors:['Test']}))
 function suite(cycles=0){
   const job=createJob(topic,2,2,'',cycles)
+  job.version=5 // Exercise persisted V5 tasks with opt-in automatic evolution.
   const shelf=new Map(papers.map((p,i)=>[p.doi,source(i)]))
   let searches=0,scans=0,tests=0,drafts=0,runs=0,edits=0,stop=false,last
   const io={papers,shelf,oa:{},expand:async()=>{searches++;return {papers:[],providers:['Mock']}},
@@ -50,7 +51,7 @@ function suite(cycles=0){
   }
   return {job,io,engine,run:(j=job)=>runPipeline(j,io,engine),read:()=>({searches,scans,tests,drafts,runs,edits,stop,last})}
 }
-assert.equal(createJob(topic).version,5)
+assert.equal(createJob(topic).version,7)
 assert.throws(()=>createJob(topic,2,2,'',-1))
 for(const cycles of [0,3]){
   const s=suite(cycles)

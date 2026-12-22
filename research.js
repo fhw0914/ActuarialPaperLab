@@ -766,14 +766,16 @@ export async function manuscript({topic, journal='IME', sources=[], assessment,c
     proposal[key] = requireText(assessment[key],'审查内容').split('\n待补读题录 · ')[0]
   }
   if(critique)proposal.independentChallenge=critique
-  if(experiment)proposal.proofComparison=assessment.rows?.map(({source,name,assumptions,claim,proof,delta})=>({source,name,assumptions,claim,proof,delta}))
+  if(assessment.rows?.length)proposal.proofComparison=assessment.rows.map(({source,name,assumptions,claim,proof,delta})=>({source,name,assumptions,claim,proof,delta}))
   const input = {topic:question,journal,focus:directions[journal] || '',assessment:proposal}
   const used = new Set()
   async function section(stage,task,prior) {
     const payload = {...input,stage,...prior}
-    const budget=experiment?85000:stage==='core'?LIMIT:60000
-    if(experiment)task+='\nUse the checked theorem comparison to specify exactly which proof step ceases to hold or must be replaced. Distinguish direct consequences from additional results. Do not claim priority.'
-    if(critique)task+='\nThe independent challenge contains a proposed mechanism, a reduction attempt and objections. Check them afresh, fix any errors, and prove the precise result that survives. Include a fully specified, reproducible special case amenable to direct Monte Carlo. Keep sources distinct from new deductions. Leave sampling design to the executed experiment in section 4. Do not prescribe draws in section 3.'
+    const budget=experiment||critique?85000:stage==='core'?LIMIT:60000
+    if(proposal.proofComparison)task+='\nUse the checked theorem comparison to specify exactly which proof step ceases to hold or must be replaced. Distinguish direct consequences from additional results. Do not claim priority.'
+    if(critique)task+='\nThe independent challenge contains a proposed mechanism, a reduction attempt and objections. Check them afresh, fix any errors, and prove the precise result that survives. Keep sources distinct from new deductions.'
+    if(experiment&&stage==='core')task+='\nIf mathematically relevant, specify an illustrative special case. No experiment has yet run. Do not prescribe draws, promise a simulation or claim any experimental result.'
+    else if(!input.experiment)task+='\nThis is a theoretical paper. No experiment was executed. Use an analytic comparison, limiting case or constructive counterexample. Do not claim empirical findings, simulations or numerical validation. Never invent a table or figure.'
     if(input.experiment?.estimator)task+='\nUse the actual single-draw formula in experiment.estimator. Identify the terms integrated analytically. An alternative unbiased estimator can have a different standard error.'
     if(input.experiment)task+=`
 The experiment field contains actual local Python Monte Carlo output conditional on hypothetical parameters. A fixed Table 1 and Figure 1 will be inserted at the end of section 4. Never make a table or figure yourself.
@@ -781,6 +783,9 @@ In section 4 interpret the reported series and uncertainty in the units of the c
     const pack = evidencePack(sources,contextBudget(task,payload,budget),grounding.ids)
     const raw = unwrap(sections[stage] || await request(ask,task,{...payload,sources:pack},budget))
     checkSection(raw,stage)
+    if(/<!--\s*\/?actuarial-simulation\s*-->/.test(raw)||(!input.experiment&&
+       /\b(?:we (?:ran|performed|conducted|executed|carried out) (?:a |an |the )?(?:monte carlo|simulation|numerical experiment|empirical study)|we (?:simulated|generated|drew) [\d,]+ (?:samples|draws|paths|replications)|our (?:simulations?|experiments?|empirical results) (?:show|confirm|reveal|demonstrate))\b/i.test(raw)))
+      throw new Error('章节包含未经执行的实验声明或模拟区域，请重新生成并核查。')
     const sectionSources = supports(raw,pack)
     if (stage === 'opening' && comparisonCount(sectionSources.papers,eligible) < 2) {
       throw new Error('引言未对照两篇可核查原文，未生成完整稿。')

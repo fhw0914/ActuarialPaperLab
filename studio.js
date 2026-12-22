@@ -20,7 +20,7 @@ const plainPaper=p=>({title:p.title,doi:p.doi,journal:p.journal,date:p.date,auth
 const count=()=>fmt(stats.inputs+stats.outputs)
 const stateText=()=>ready?'ChatGPT 已连接':isMacLab?'未连接 ChatGPT':'公开版'
 const linkToLab=(doi='')=>localURL+'/#research'+(doi?'/'+encodeURIComponent(doi):'')
-const launch=doi=>external(linkToLab(doi),'打开本机工作台','btn primary')
+const launch=doi=>external(doi?linkToLab(doi):localURL+'/','打开本机工作台','btn primary')
 const sourceInfo=doi=>oa[doi]?txt(oa[doi].source)+' · '+txt(oa[doi].version):'请导入已获取的 PDF'
 const evidenceSources=dois=>dois.filter(doi=>shelf.get(doi)?.reading).map(doi=>({paper:{...plainPaper(catalog.get(doi)),version:shelf.get(doi).origin},reading:shelf.get(doi).reading}))
 function persist(){
@@ -128,12 +128,12 @@ function badge(){
   return b('usage',`<i class="lamp ${ready?'lit':''}"></i>${stateText()}${isMacLab?' · <span class="labCount">'+count()+'</span> tokens':''}`,'labBadge')
 }
 function render(arg){
-  if(!arg||arg.startsWith('topic='))return flow.render(arg)
+  if(!arg||arg.startsWith('topic=')||arg.startsWith('project='))return flow.render(arg)
   if(arg&&catalog.has(arg)){
     query=arg;onlyOA=false;view='catalog';journal=''
     if(isMacLab&&!chosen.includes(arg)&&chosen.length<6){chosen.push(arg);persist()}
   }
-  return `<div class="wrap inner studio"><div class="line pageHead"><div><h1>深度研究</h1><p>精读四刊全文，依据逐页证据提出问题，写成英文稿并逐轮修改。</p></div>${badge()}</div>
+  return `<div class="wrap inner studio"><div class="line pageHead"><div><h1>手动研究</h1><p>自行选择论文，精读全文，依据逐页证据提出问题，撰写英文稿。</p></div>${badge()}</div>
   <div class="flowTabs"><a href="#research">自动研究</a><b>手动研究</b></div>
   ${!isMacLab?`<section class="localIntro"><div><h3>使用你的 ChatGPT 账号</h3>${localIntro(arg)}</div></section>`:!ready?`<div class="tip">未检测到 ChatGPT 登录。请在本机 Codex 登录后 ${b('check','重新检测','textLink')}。</div>`:''}
   <div class="labSteps">${['收集全文','逐页精读','理论选题','写作与评改'].map((s,i)=>`<span><b>0${i+1}</b> ${s}</span>`).join('')}</div>
@@ -362,6 +362,8 @@ export async function manuscript({mode,topic,journal,papers,text,selected},note=
   })
 }
 export const studio={
+  projects:all=>flow.projects(all),
+  referee:(fn,meter)=>processTask('模拟审稿',ask=>fn(ask('review')),true,meter),
   panel:fn=>processTask('四刊模拟会审',ask=>fn(ask('review'),notify)),
   extracts:dois=>evidenceSources(dois).map(({paper,reading})=>({doi:paper.doi,title:paper.title,
     extracts:reading.evidence.map(({quote,page})=>({quote,page}))})),

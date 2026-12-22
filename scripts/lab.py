@@ -27,7 +27,8 @@ CASE4 = ROOT / '.local' / 'v4-example.json'
 HOST, PORT = '127.0.0.1', 8773
 ORIGIN = f'http://{HOST}:{PORT}'
 ASSETS = {'index.html', 'assets/mark.svg', 'data/papers.json', 'data/open_access.json',
-          'app.js', 'panel.js', 'engine.js', 'graphic.js', 'icons.js', 'import.js', 'library.js',
+          'app.js', 'panel.js', 'referee.js', 'workspace.js', 'starter.js', 'work.css',
+          'engine.js', 'graphic.js', 'icons.js', 'import.js', 'library.js',
           'evolution.js', 'frontier.js', 'numerical.js', 'theorem.js', 'discovery.js', 'latex.js', 'pipeline.js', 'autopilot.js', 'autopilot.css',
           'model.js', 'research.js', 'studio.js', 'typeset.js', 'style.css', 'math.css', 'studio.css'}
 TYPES = {'.html':'text/html', '.css':'text/css', '.svg':'image/svg+xml',
@@ -149,7 +150,7 @@ class Lab(BaseHTTPRequestHandler):
         if path=='/lab/status':
             if not self.same() or self.headers.get('X-Lab-Client')!='studio':
                 return self.send_data(403,{})
-            return self.send_data(200,{'app':'ActuarialLab','version':6,'session':TOKEN,
+            return self.send_data(200,{'app':'ActuarialLab','version':7,'session':TOKEN,
                                        'example':EXAMPLE.is_file(), 'case':CASE.is_file(), 'case4':CASE4.is_file(), 'case5':CASE5.is_file(), 'case6':CASE6.is_file(), 'ready':connected()})
         name='index.html' if path=='/' else path[1:]
         if name not in ASSETS or not (ROOT/name).is_file():
@@ -228,11 +229,11 @@ def main():
             if json.load(status).get('app')!='ActuarialLab':
                 raise RuntimeError('端口已被占用')
         if args.open:
-            webbrowser.open(ORIGIN+'/#research')
+            webbrowser.open(ORIGIN+'/')
         return
-    print(f'精算论文工作台已就绪  {ORIGIN}/#research  ·  Ctrl+C 停止',flush=True)
+    print(f'精算论文工作台已就绪  {ORIGIN}/  ·  Ctrl+C 停止',flush=True)
     if args.open:
-        webbrowser.open(ORIGIN+'/#research')
+        webbrowser.open(ORIGIN+'/')
     try:
         server.serve_forever()
     except KeyboardInterrupt:

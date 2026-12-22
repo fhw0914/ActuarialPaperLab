@@ -9,6 +9,50 @@ const attempts=job=>job.history.slice(-6).map(h=>({
 }))
 const prompt=async(ask,text,payload)=>object(await ask(text+'\nINPUT_JSON\n'+JSON.stringify(payload)))
 
+// Derive an ordinal, sample-limited assessment from the actual comparison
+// and the independent challenge. No self-reported score from either model.
+export function innovationReport(job,sources){
+  const a=job.assessment,c=job.critique,rows=a.rows||[]
+  const core=sources.filter(s=>['ASTIN','IME','NAAJ','SAJ'].includes(s.paper.journal)).length
+  const ids=new Set()
+  const findings=rows.map(row=>{
+    const source=sources[row.source-1]
+    for(const p of [row.statement,row.argument]){
+      if(!p?.quote||source?.pages[p.page-1]?.slice(p.start,p.end)!==p.quote)
+        throw new Error('对照的原文位置已变化，请重新核查全文再写作。')
+    }
+    ids.add(row.source)
+    return 'S'+row.source+' '+row.name+'（命题第 '+row.statement.page+' 页，证明第 '+row.argument.page+' 页）'+
+      row.relation+'。'+row.delta
+  })
+  const conflict=rows.some(r=>['相同','特殊情形'].includes(r.relation))
+  const contrasted=ids.size>=2&&rows.every(r=>r.relation==='实质差异')
+  const passed=c?.verdict==='pass'&&new Set(c.compared?.filter(id=>ids.has(id))).size>=2
+  const canDraft=contrasted&&passed&&['advance','conditional'].includes(a.verdict)
+  const level=conflict?'overlap':ids.size<2?'insufficient':!canDraft?'unresolved':
+    a.verdict==='advance'?'substantial':'conditional'
+  const [label,summary]={
+    overlap:['已有结论覆盖','对照中发现等价或特殊情形。应先明确无法由已有结果推出的命题。'],
+    insufficient:['证据不足','尚无两篇独立全文的命题与证明对照。请补充最接近的研究，暂不写稿。'],
+    unresolved:['理论增量待核实','关键推导或与现有结果的差别仍有疑问。请先处理反例和未决条件。'],
+    conditional:['有限理论增量','在已核对的条件下存在可论证的差异。可撰写限定适用范围的工作论文，仍需扩大查新。'],
+    substantial:['实质理论增量','已读样本中有明确的命题与证明差异，独立反驳未推翻该差异。仍需核实优先权。']
+  }[level]
+  const left=job.matches.filter(doi=>!job.read.some(r=>r.doi===doi)).length
+  const dimensions=[
+    {name:'全文依据',label:ids.size+' 篇定位到证明',detail:'已核查 '+sources.length+' 篇全文，其中四刊 '+core+
+      ' 篇。另有 '+left+' 条入围题录未精读，不能用来确认或排除创新。'+(job.searchLog?.warnings||[]).join('。')},
+    {name:'命题与证明差异',label:conflict?'存在重合':contrasted?'已逐项对照':'待补对照',
+      detail:findings.join('\n')||a.comparison},
+    {name:'反例与适用边界',label:passed?'反驳未推翻':c?'反驳未解决':'尚未独立验证',
+      detail:[c?.counterexample,c?.reason,a.challenge].filter(Boolean).join('\n')},
+    {name:'精算决策',label:canDraft?'有条件支持':'待论证',detail:c?.contribution||a.gap},
+    {name:canDraft?'写作计划':'下一步核查',label:canDraft?'命题、证明与检验':'暂不成稿',
+      detail:canDraft?a.plan:[a.gap,c?.nextTopic||(!a.template&&a.nextTopic),a.plan].filter(Boolean).join('\n')}
+  ]
+  return {level,label,summary,dimensions,canDraft}
+}
+
 // A second context receives evidence, not the first referee's verdict.
 // It must test both mathematical validity and incremental content.
 export async function challenge(job,sources,ask,index=new Map()){
@@ -63,10 +107,10 @@ export async function nextQuestion(job,ask){
   return {direction,terms:searchTerms(Array.isArray(r.terms)?r.terms:[])}
 }
 export function rollForward(job,next){
-  const {direction,assessment,critique,read,terms,skipped,searchLog}=job
-  job.history.push({topic:direction,assessment,critique,read,terms,skipped,searchLog})
+  const {direction,assessment,critique,innovation,read,terms,skipped,searchLog}=job
+  job.history.push({topic:direction,assessment,critique,innovation,read,terms,skipped,searchLog})
   Object.assign(job,{direction:next.direction,hints:next.terms,searched:false,terms:[],matches:[],read:[],candidates:[],skipped:[]})
-  for(const k of ['assessment','searchLog','critique','query','sections','experiment'])delete job[k]
+  for(const k of ['assessment','searchLog','critique','innovation','query','sections','experiment','numericalNote'])delete job[k]
   const n=job.history.length
   if(job.cycles&&n%job.cycles===0)return '本批次已完成 '+job.cycles+' 轮查新，未通过双重审查。继续即可从新方向开始。'
   if(n>=2&&job.history.slice(-2).every(h=>!h.read.length))
