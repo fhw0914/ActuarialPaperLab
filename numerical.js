@@ -27,7 +27,8 @@ INPUT_JSON
       if(!Array.isArray(result.rows)||result.rows.length<2||result.rows.length>21||
          result.rows.some(row=>![row.x,row.estimate,row.baseline,row.se].every(valid)||row.se<0||reply.plan.scenario==='paired'&&(!valid(row.pairedSE)||row.pairedSE<0)))
         throw new Error('模拟输出缺少有效的网格结果。')
-      return {...result,link:clean(reply.link)}
+      return {...result,link:clean(reply.link),...(catalog[reply.plan.scenario].estimator?
+        {estimator:catalog[reply.plan.scenario].estimator}:{})}
     }catch(e){
       if(!/模拟参数或计算无效|检查抽样|未知的运算/.test(e.message))throw e
       error=e.message

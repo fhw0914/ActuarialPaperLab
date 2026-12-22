@@ -31,7 +31,7 @@ _SPEC = {
         "slope bound K, maximum payment ell/K and budget ell/(2K) inclusive of a charge "
         "tau/K^3 times the integrated squared derivative of the marginal cover. In coordinates "
         "y=K(t-M/2), use the translated symmetric limiting profile. Before translation its value "
-        "at y is the integral from |y| to infinity of a parabola clipped to [0,1]. Shift it "
+        "at y is the integral from the absolute value of y to infinity of a parabola clipped to [0,1]. Shift it "
         "right to match the finite budget. Compare it to the centered rectangular layer without "
         "charge or slope constraint. Uniform random integration over the parabolic arc estimates "
         "K squared times the excess retained risk. The benchmark integrates the same piecewise "
@@ -142,6 +142,13 @@ def catalog():
                         "draws": _RAMP_DRAWS if name == "ramp" else _DEFAULT_DRAWS,
                         "params": {k: deepcopy(spec[0]) for k, spec in params.items()}}
         }
+        if name == "adjustment":
+            result[name]["estimator"] = (
+                "Let f=(1-atom)/M, w=atom*f, m=ell/2, z=shift, v(t)=min(1,w*(t-L)*(R-t)/(4*tau)) "
+                "on [L,R], zero outside. Integral of v equals peak and integral of t*v equals m. "
+                "For each uniform draw t on [L,R] use (R-L)*v(t)*(w*(t^2-max(z-t,0)^2)"
+                "+2*f^2*t^3/(3*K))+tau*energy+w*(z^2*peak-m^2)+f^2*(z^2*ell-2*m^3/3)/K. "
+                "Only the first term is random. This integrates the translated profile, without drawing losses.")
     return result
 
 

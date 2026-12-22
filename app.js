@@ -254,6 +254,8 @@ window.addEventListener('resize',fitTitle)
 function markup(text){
   if(text.match(experimentPattern))return text.split(/(<!-- actuarial-simulation -->[\s\S]*?<!-- \/actuarial-simulation -->)/g)
     .map((part,i)=>i%2?previewBlock(part):markup(part)).join('')
+  const table=/^(\| [^\n]+\|\n\|[ :|-]*-{3}[ :|-]*\|(?:\n\| [^\n]+\|)+)$/m
+  if(table.test(text))return text.split(table).map((part,i)=>i%2?previewBlock(part):markup(part)).join('')
   const read=current.requiredRefs||current.refs.filter(doi=>studio.has(doi))
   text=text.replace(/(\[S\d+, p\. \d+(?:, ¶\d+)?\])(?:[ \t]*\1)+/g,'$1')
   function point(label,source,page){
