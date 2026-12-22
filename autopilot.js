@@ -209,6 +209,18 @@ export function autopilot(ui){
       ${studyRound(entry)}
     </div>`
   }
+  function contractTable({plan,rows}){
+    if(!['capped','adjustment'].includes(plan?.scenario)||!rows.length)return ''
+    const charged=plan.scenario==='adjustment'
+    const columns=charged?['x','purePremium','fee','budget','plateau','limit']:['x','cap','premium','peak','limit']
+    const labels=charged?['ℓ','纯保费','执行费','预算','平台长度 × K','风险差极限¹']:['ℓ','限额','纯保费','边际率峰值','风险差极限¹']
+    const number=x=>Number.isFinite(x)?String(+x.toPrecision(7)):'—'
+    const note=charged?'执行费计入预算。极限轮廓在 ℓ 超过 '+number(rows[0].threshold)+' 时出现正长度的满赔平台。平移后合同满足有限 K 的预算约束，提供最优代价的上界。':'对称损失使两份合同的纯保费都等于限额的一半。'
+    return '<h4>合同参数核对</h4><p>'+note+'</p><div class="mcScroll"><table><thead><tr>'+
+      labels.map(x=>'<th scope="col">'+x+'</th>').join('')+'</tr></thead><tbody>'+
+      rows.map(r=>'<tr>'+columns.map(key=>'<td>'+number(r[key])+'</td>').join('')+'</tr>').join('')+
+      '</tbody></table></div><small>¹ 指 K 趋于无穷时，留存风险差乘以 K² 的极限。上方模拟图使用有限 K。未舍入的结果见复现包。</small>'
+  }
   function studyRound({assessment:a,firstAssessment:first,read=[],terms=[],nearby=[],searchLog,experiment,followup,critique,skipped=[]}){
     const cite=s=>e(s).replace(/\[S(\d+), p\. (\d+)(?:, ¶\d+)?\]/g,(label,id,page)=>{
       const source=read[+id-1]
@@ -217,7 +229,7 @@ export function autopilot(ui){
     })
     const judgement=a?.verdict==='advance'?'有可检验的理论扩展 · 首创性待核实':a?.verdict==='conditional'?'有条件的理论扩展 · 工作稿，优先权待查':'证据不足或已有研究覆盖'
     return `${searchLog?ranking(searchLog,read):''}
-      ${experiment?`<details class="mcResult"><summary>数值模拟 · ${experiment.rows.length} 个参数点 × ${fmt(experiment.draws)} 次 · 种子 ${e(experiment.seed)}</summary>${previewBlock(simulationBlock(experiment))}</details>`:''}
+      ${experiment?`<details class="mcResult"><summary>数值模拟 · ${experiment.rows.length} 个参数点 × ${fmt(experiment.draws)} 次 · 种子 ${e(experiment.seed)}</summary>${previewBlock(simulationBlock(experiment))}${contractTable(experiment)}</details>`:''}
       ${a?`<div class="studyVerdict"><small>定理对照 · ${judgement}</small><h3>${e(a.title)}</h3></div>`:''}
       ${critiqueBlock(critique,cite,read)}
       ${a?.rows?.length?contrasts(a.rows,read):''}

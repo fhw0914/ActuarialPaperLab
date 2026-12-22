@@ -25,18 +25,39 @@ _INTEREST = (.03, 0, .5, "Fixed annual effective interest rate as a decimal")
 _PAYMENT = ([100, 80, 50, 30, 10], 0, 1e8,
             "1 to 40 year-end payments in today's monetary units, at least one positive. Each amount")
 _SPEC = {
+    "adjustment": (
+        "Cost of a budget-matched layer with an adjustment charge",
+        "X has a point mass atom at M/2 and is otherwise uniform on [0,M]. Use g(s)=2s-s^2, "
+        "slope bound K, maximum payment ell/K and budget ell/(2K) inclusive of a charge "
+        "tau/K^3 times the integrated squared derivative of the marginal cover. In coordinates "
+        "y=K(t-M/2), use the translated symmetric limiting profile. Before translation its value "
+        "at y is the integral from |y| to infinity of a parabola clipped to [0,1]. Shift it "
+        "right to match the finite budget. Compare it to the centered rectangular layer without "
+        "charge or slope constraint. Uniform random integration over the parabolic arc estimates "
+        "K squared times the excess retained risk. The benchmark integrates the same piecewise "
+        "polynomials by Gaussian quadrature. This is a feasible profile, with no claim of exact "
+        "finite-K optimality.",
+        "Scaled payment cap ell", "Scaled excess retained risk",
+        [.5, 1, 1.5, 1.9, 2, 2.1, 2.5, 3, 4], .05, 8,
+        {"K": (64, 4, 1e6, "Marginal slope bound. Use K*M >= 64 to allow room for the translated cover"),
+         "M": (2, .1, 100, "Maximum loss in monetary units"),
+         "atom": (.5, .01, .99, "Probability mass at M/2"),
+         "tau": (1/24, 1e-6, 10, "Strictly positive charge coefficient. With M=2, atom=0.5 and tau=1/24 the plateau begins above ell=2")}),
     "capped": (
         "Scaled risk cost of smoothing a capped layer at a loss atom",
-        "X has mass 1/4 at 1/2 and otherwise is uniform on [0,1]. Use g(s)=2s-s^2, "
-        "indemnity cap ell/K and pure premium ell/(2K). With y=K(t-1/2), compare the centered "
+        "X has mass atom at M/2 and otherwise is uniform on [0,M]. Use g(s)=2s-s^2, "
+        "indemnity cap ell/K and pure premium ell/(2K). With y=K(t-M/2), compare the centered "
         "tent min(1,max(0,R-|y|)), R=sqrt(ell) up to ell=1 and (ell+1)/2 thereafter, "
         "with full marginal cover for |y|<ell/2. Both contracts start at zero. The response "
         "is K squared times their difference in retained distortion risk. Integration uses "
         "a shared uniform quantile of absolute distance under the two normalized marginal "
-        "covers, with path value ell times the difference in c(r)=3r/16+9r^2/(16K).",
+        "covers, with path value ell times the difference in c(r)=atom*f*r+f^2*r^2/K, "
+        "where f=(1-atom)/M. The benchmark integrates the two profiles exactly.",
         "Scaled indemnity cap ell", "Scaled excess retention risk",
         [.25, .5, .75, 1, 1.25, 1.5, 2, 3, 4], .001, 4,
-        {"K": (32, 5, 100000, "Marginal slope bound in inverse normalized loss units")}),
+        {"K": (32, .01, 100000, "Marginal slope bound in inverse loss units. K*M must be at least 2*R"),
+         "M": (1, .01, 10000, "Maximum loss in monetary units"),
+         "atom": (.25, .001, .999, "Probability of the point mass at M/2")}),
     "ramp": (
         "Risk cost of smoothing a stop-loss treaty",
         "One loss is uniform on [0,1] in monetary units. At pure premium B, compare the candidate "
@@ -166,6 +187,8 @@ def _normalize(plan):
         grid = [x / 100 * params["mean"] for x in default_grid]
     if name == "pool" and grid[0] != 0:
         raise ValueError("共同冲击场景的 grid 须从零开始，以区分支持集变化")
+    if name == "capped" and params["K"]*params["M"] < (2*sqrt(grid[-1]) if grid[-1]<=1 else grid[-1]+1):
+        raise ValueError("斜坡越出损失支持区间，需要 K*M 至少为最大半宽 R 的两倍")
     if name == "reinsurance" and grid[-1] > 10 * params["mean"]:
         raise ValueError("自留额过高，超赔事件过于罕见")
     if name == "ruin" and grid[-1] * params["loading"] > 10 * (1 + params["loading"]) * params["mean"]:
@@ -438,8 +461,103 @@ def _pricing(rng, plan, checks):
     return [m.row(x,(1+p["loading"])*p["mean"]*x) for x,m in zip(grid,stats)]
 
 
+def _charge_shape(ell, w, tau):
+    # On each half-line integrate v(t)=clip(k(t-L)(L+d-t),0,1).
+    # Its height H is the area under v. Width d grows until H reaches
+    # one, after which the central plateau absorbs the excess mass.
+    k = w/(4*tau)
+    def height(d):
+        if k*d*d <= 4:
+            return k*d**3/6
+        # Difference of cubes without cancellation when k is large.
+        r = sqrt(d*d-4/k)
+        return (2/3)*(d*d+d*r+r*r)/(d+r)
+
+    def root(target):
+        lo,hi = 0.,1.
+        while target(hi) < 0:
+            hi *= 2
+        for _ in range(80):
+            mid = (lo+hi)/2
+            if target(mid) < 0:
+                lo = mid
+            else:
+                hi = mid
+        return (lo+hi)/2
+
+    threshold = root(lambda d:height(d)-1)
+    d = threshold if ell >= threshold else root(lambda d:d*height(d)-ell)
+    left = max(0., (ell-d)/2)
+    right = left+d
+    flat = sqrt(max(0., d*d-4/k))
+    cuts = [left,left+(d-flat)/2,left+(d+flat)/2,right]
+
+    def arc(t):
+        return min(1.,max(0.,k*(t-left)*(right-t)))
+
+    def integrate(fun, split=None):
+        # The largest degree on any smooth piece is five.
+        parts = list(cuts)
+        if split is not None and left < split < right:
+            parts = sorted(parts+[split])
+        def piece(x,y):
+            mid, h = (x+y)/2, (y-x)/2
+            b = sqrt(.6)*h
+            return h*(5*fun(mid-b)+8*fun(mid)+5*fun(mid+b))/9
+        return fsum(piece(x,y) for x,y in zip(parts,parts[1:]) if y>x)
+    _check(abs(2*integrate(lambda t:t*arc(t))-ell) < 2e-10)
+    return left,right,threshold,arc,integrate
+
+
+def _adjustment(rng, plan, checks):
+    pars = plan["params"]
+    k, bound, atom, tau = (pars[key] for key in ("K","M","atom","tau"))
+    f = (1-atom)/bound
+    w = atom*f
+    uniforms = [rng.random() for _ in range(plan["draws"])]
+    rows = []
+    for ell in plan["grid"]:
+        m = ell/2
+        left,right,threshold,arc,integrate = _charge_shape(ell,w,tau)
+        energy = 2*integrate(lambda t:arc(t)**2)
+        # Translating by z reduces the scaled premium by the two terms
+        # below. Solve for the amount that exactly funds the charge.
+        def loss(z):
+            return atom*integrate(lambda t:min(z,t)*arc(t),z)+f*ell*z/k
+        lo,hi = 0.,k*bound/2-right
+        charge = tau*energy/k
+        if hi<=0 or loss(hi)<charge:
+            raise ValueError("平移后的赔款层超出支持区间，请提高 K 或降低 tau")
+        for _ in range(65):
+            mid = (lo+hi)/2
+            if loss(mid)<charge:
+                lo = mid
+            else:
+                hi = mid
+        z = (lo+hi)/2
+        _check(abs(loss(z)-charge)<1e-10)
+        # Write u(y)=integral_{t>=|y|} v(t)dt. A layer of radius t,
+        # shifted by z>=0, has absolute moment t²+z²-(z-t)_+².
+        def integrand(t):
+            return (w*(t*t-max(0.,z-t)**2)+f*f*2*t**3/(3*k))*arc(t)
+        offset = tau*energy+w*(z*z*integrate(arc)-m*m)+f*f*(z*z*ell-2*m**3/3)/k
+        exact = integrate(integrand,z)+offset
+        limit = tau*energy+w*(integrate(lambda t:t*t*arc(t))-m*m)
+        moments = _Moments()
+        width = right-left
+        for u in uniforms:
+            moments.add(width*integrand(left+width*u)+offset)
+        rows.append(dict(moments.row(ell,exact),limit=limit,peak=integrate(arc),
+                         plateau=2*left,threshold=threshold,shift=z,energy=energy,
+                         purePremium=(m-loss(z))/k,fee=charge/k,budget=m/k))
+    checks.append("Both the payment cap and the fee-inclusive budget were checked at each point.")
+    return rows
+
+
 def _capped(rng, plan, checks):
     k = plan["params"]["K"]
+    bound, atom = plan["params"]["M"], plan["params"]["atom"]
+    f = (1-atom)/bound
     draws = [rng.random() for _ in range(plan["draws"])]
     rows = []
     for ell in plan["grid"]:
@@ -447,23 +565,23 @@ def _capped(rng, plan, checks):
         a = min(1., sqrt(ell))
         b = ell/a
         radius = (a+b)/2
-        _check(radius <= k/2 and abs(a*b-ell) < 1e-12)
+        _check(radius <= k*bound/2+1e-14 and abs(a*b-ell) < 1e-12)
         first = b/4+a*a/(12*b)-ell/4
         second = (a*a+b*b-ell*ell)/12
-        limit = ell*3*first/16
-        exact = limit+ell*9*second/(16*k)
+        limit = ell*atom*f*first
+        exact = limit+ell*f*f*second/k
         moments = _Moments()
         for u in draws:
             r = b*u/2 if u < 1-a/b else radius-sqrt(ell*(1-u))
             r0 = ell*u/2
-            moments.add(ell*(r-r0)*(3/16+9*(r+r0)/(16*k)))
+            moments.add(ell*(r-r0)*(atom*f+f*f*(r+r0)/k))
         rows.append(dict(moments.row(ell,exact), limit=limit, cap=ell/k,
                          premium=ell/(2*k), halfWidth=radius/k, peak=a))
-    checks.append("Each layer is supported in [0,1]. Symmetry fixes both premiums at half the cap.")
+    checks.append("Each layer is supported in [0,M]. Symmetry fixes both premiums at half the cap.")
     return rows
 
 
-_RUN = {"capped": _capped, "ramp": _ramp, "pool": _pool, "reinsurance": _reinsurance, "ruin": _ruin,
+_RUN = {"adjustment": _adjustment, "capped": _capped, "ramp": _ramp, "pool": _pool, "reinsurance": _reinsurance, "ruin": _ruin,
         "annuity": _annuity, "reserving": _reserving, "pricing": _pricing}
 
 
@@ -483,9 +601,9 @@ def simulate(plan):
     rows = _RUN[name](random.Random(plan["seed"]), plan, checks)
     _check(len(rows) == len(plan["grid"]))
     _check(all(isfinite(r[k]) for k in ("estimate","baseline","se") for r in rows))
-    _check(all(r["baseline"] >= 0 and r["se"] >= 0 and (name == "ramp" or r["estimate"] >= 0)
+    _check(all(r["baseline"] >= 0 and r["se"] >= 0 and (name in ("ramp","adjustment") or r["estimate"] >= 0)
                for r in rows))
-    if name not in ("pool", "ramp", "capped"):
+    if name not in ("pool", "ramp", "capped", "adjustment"):
         sign = 1 if name in ("pricing","reserving") else -1
         _check(all(sign*(b[k]-a[k]) >= 0 for a,b in zip(rows,rows[1:]) for k in ("estimate","baseline")))
         direction = "nondecreasing" if sign == 1 else "nonincreasing"

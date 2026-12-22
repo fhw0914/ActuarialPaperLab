@@ -20,7 +20,7 @@ else:
 class SimulationTests(unittest.TestCase):
     def test_catalog(self):
         entries = catalog()
-        self.assertEqual(set(entries), {"pool","reinsurance","pricing","annuity","ruin","reserving","ramp","capped"})
+        self.assertEqual(set(entries), {"pool","reinsurance","pricing","annuity","ruin","reserving","ramp","capped","adjustment"})
         for key, entry in entries.items():
             with self.subTest(key=key):
                 plan = entry["example"]
@@ -34,6 +34,31 @@ class SimulationTests(unittest.TestCase):
                     self.assertLessEqual(abs(r["estimate"] - r["baseline"]), 6*r["se"] + 1e-12)
         entries["reserving"]["example"]["params"]["payments"][0] = -1
         self.assertEqual(catalog()["reserving"]["example"]["params"]["payments"][0],100)
+
+    def test_adjustment_charge(self):
+        # With M=2, atom=.5, tau=1/24, the first saturated profile
+        # has v(t)=3t(2-t)/4 on [0,2]. Its second moment and twice
+        # its integrated square both equal 6/5.
+        for tau,limit in [(1/24,2),(.01,1.29438762678279)]:
+            rows = simulate(dict(scenario="adjustment",params={"tau":tau},
+                                 grid=[.5,1,1.5,2,3],draws=20000))["rows"]
+            for row in rows:
+                self.assertAlmostEqual(row["threshold"],limit,places=12)
+                self.assertAlmostEqual(row["plateau"],max(0,row["x"]-limit),places=12)
+                self.assertAlmostEqual(row["purePremium"]+row["fee"],row["budget"],places=14)
+                self.assertGreater(row["shift"],0)
+                self.assertLessEqual(abs(row["estimate"]-row["baseline"]),6*row["se"])
+            if tau==1/24:
+                for row in rows[-2:]:
+                    self.assertAlmostEqual(row["limit"],.075)
+                    self.assertAlmostEqual(row["energy"],1.2)
+                # ell=3 has flat core, so the budget equation is linear.
+                z = .05/(32+.75)
+                self.assertAlmostEqual(rows[-1]["shift"],z)
+                exact = .075 + z*z/8 + (.6 + 3*z*z)/(16*64)
+                self.assertAlmostEqual(rows[-1]["baseline"],exact)
+        with self.assertRaises(ValueError):
+            simulate(dict(scenario="adjustment",params={"K":4,"M":.1}))
 
     def test_cap_benchmark(self):
         for k in (5, 32, 10000):
@@ -59,6 +84,11 @@ class SimulationTests(unittest.TestCase):
             self.assertAlmostEqual(r[3]["peak"],1)
         with self.assertRaises(ValueError):
             simulate(dict(scenario="capped",params={"K":4}))
+        for k in (1,2,32,1000):
+            r = simulate(dict(scenario="capped",params={"M":2,"atom":.5,"K":k},
+                              grid=[.5,1],draws=2000))["rows"][-1]
+            self.assertAlmostEqual(r["limit"],1/96)
+            self.assertAlmostEqual(r["baseline"],1/96+1/(192*k))
 
     def test_ramp_exact_integrals(self):
         # Independently integrate the squared positive-part representation
