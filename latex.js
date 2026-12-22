@@ -9,7 +9,7 @@ const preamble = String.raw`% Compile with XeLaTeX or Tectonic. No external bibl
 \setlength{\parindent}{1.35em}
 \setlength{\parskip}{2pt plus 1pt}
 \setlength{\emergencystretch}{3em}
-\linespread{1.09}
+\linespread{1.07}
 \frenchspacing
 \raggedbottom
 \widowpenalty=9000
