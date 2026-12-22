@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {parseReferee,reviewRound,pendingRound,panelMarkdown,roundJournals,reviewPrompt,MAX_FOCUS,MAX_PROMPT} from '../panel.js'
+import {parseReferee,reviewRound,pendingRound,panelMarkdown,responseChecklist,panelSummary,roundJournals,reviewPrompt,studyExcerpts,frozenExcerpts,scopeNote,MAX_FOCUS,MAX_PROMPT} from '../panel.js'
 const issue={section:'2',quote:'excerpt missing',severity:'minor',problem:'check the cap',fix:'explain its units'}
 const msg=(issues=[])=>JSON.stringify({decision:issues.length?'minor':'ready',summary:'session-only remark',issues})
 const paper='Some manuscript. A concrete quotation.'
@@ -172,3 +172,245 @@ assert.equal(paid,0)
 assert.equal(over.panel[0].reviews.length,0)
 assert.throws(()=>reviewPrompt('IME',tex,[{quote:'x'.repeat(MAX_PROMPT)}]),/超过本机/)
 console.log('V7 custom panels, isolated opinions, full TeX, exact anchors, export, preflight and V6 history passed.')
+
+// A failed transport and a malformed response are separate checkpoints.
+// Neither should leak its payload into the archive or block the other seats.
+const multi=submission(['ASTIN','IME','SAJ','NAAJ'])
+const open=multi.panel[0],frozen=structuredClone(multi.versions)
+const checkpoints=[],progress=[]
+let currentUsage=null
+const run=(ask,only,save=()=>checkpoints.push(structuredClone(open)))=>
+  reviewRound(multi,open,[],ask,save,(...event)=>progress.push(event),
+    {independent:true,only,usage:()=>currentUsage})
+let sent=0
+await run(async prompt=>{
+  assert.ok(prompt.endsWith(tex))
+  assert.ok(!prompt.includes(full.rationale))
+  currentUsage={input_tokens:100,output_tokens:25,cached_input_tokens:12}
+  switch(++sent){
+    case 1:return json()
+    case 2:currentUsage=null;throw new Error('sensitive error text')
+    case 3:return 'sensitive malformed response'
+    case 4:return json({issues:[{...full.issues[0],quote:'original two layer estimate uses'}]})
+  }
+})
+assert.deepEqual(progress,[['ASTIN',0,4],['IME',1,4],['SAJ',2,4],['NAAJ',3,4]])
+assert.equal(checkpoints.length,4)
+assert.deepEqual(checkpoints.map(r=>r.reviews.length),[1,1,1,2])
+assert.deepEqual(open.attempts.map(a=>a.status),['done','failed','invalid','done'])
+assert.ok(open.attempts.every(a=>Number.isInteger(a.elapsedMs)&&a.elapsedMs>0))
+assert.ok(!JSON.stringify(multi).includes('sensitive'))
+assert.equal(pendingRound(multi),open)
+const summary=panelSummary(open,tex)
+assert.deepEqual(summary.seats.map(s=>s.state),['大修','请求失败','报告无效','大修'])
+assert.deepEqual(summary.seats.map(s=>s.tokens),['125','—','125','125'])
+assert.equal(summary.seats[0].major,1)
+assert.equal(summary.seats[0].minor,1)
+assert.equal(summary.seats[1].major,undefined)
+assert.equal(summary.total,3)
+assert.equal(summary.verified,3)
+assert.equal(summary.shared.length,1)
+assert.equal(summary.shared[0].quote,'original\n  two layer estimate')
+assert.deepEqual(summary.shared[0].refs.map(x=>x.journal),['ASTIN','NAAJ'])
+const partial=panelMarkdown(multi)
+for(const marker of ['审稿总览','多席引用的原文 · 1 处','原文定位','原稿第 2–3 行','各席请求记录',
+  '待评期刊为 IME、SAJ','| ASTIN | 大修 | 1 | 1 | 2 / 2 |','| IME | 请求失败 | — | — |',
+  'SAJ · 第 1 次 · 报告无效','输入 100 · 输出 25','original\n  two layer estimate'])
+  assert.ok(partial.includes(marker),marker)
+// One chosen retry, then the remaining failed seat. Already completed
+// journals are never requested, including a repeated button action.
+const retry=async prompt=>{
+  sent++
+  currentUsage={input_tokens:260,output_tokens:40}
+  if(sent===5)assert.match(prompt,/Scandinavian Actuarial Journal/)
+  else assert.match(prompt,/Insurance: Mathematics and Economics/)
+  return json({decision:'ready',issues:[]})
+}
+await assert.rejects(run(retry,'other'),/送审范围/)
+await run(retry,'NAAJ')
+await run(retry,'SAJ')
+await run(retry,'SAJ')
+assert.equal(sent,5)
+assert.equal(pendingRound(multi),open)
+await run(retry)
+await run(retry)
+assert.equal(sent,6)
+assert.equal(open.reviews.length,4)
+assert.equal(pendingRound(multi),null)
+assert.deepEqual(panelSummary(open,tex).seats.map(s=>s.tokens),['125','300*','425','125'])
+assert.deepEqual(multi.versions,frozen)
+assert.equal(multi.body,tex)
+assert.match(panelMarkdown(multi),/IME · 第 2 次 · 已完成/)
+assert.ok(!panelMarkdown(multi).includes('待评期刊'))
+assert.deepEqual(panelSummary(open,'edited').shared,[])
+assert.equal(panelSummary(open,'edited').verified,0)
+
+// A hard stop, mutation or failed save must prevent subsequent requests.
+for(const limit of ['abort','mutation','save']){
+  const stop=submission(['ASTIN','IME'])
+  const round=stop.panel[0]
+  let requests=0
+  await assert.rejects(reviewRound(stop,round,[],async()=>{
+    requests++
+    if(limit==='abort')throw new DOMException('stop','AbortError')
+    if(limit==='mutation')stop.body='different'
+    return json()
+  },()=>{if(limit==='save')throw new Error('out of storage')},()=>{},{independent:true}))
+  assert.equal(requests,1)
+  if(limit==='abort')assert.equal(round.attempts[0].status,'stopped')
+  if(limit==='mutation')assert.equal(round.reviews.length,0)
+}
+
+// Group only genuine shared intervals in the same immutable manuscript.
+// The middle quotation overlaps two others with no three-way intersection.
+const line='First insurance layer and second insurance layer and final attachment.'
+const groupRound={journals:['ASTIN','IME','SAJ'],reviews:[]}
+function quoteSeat(journal,quotes,body=line){
+  return parseReferee(msg(quotes.map(quote=>({...issue,quote}))),body,journal)
+}
+groupRound.reviews.push(quoteSeat('ASTIN',['First insurance layer']),
+  quoteSeat('IME',['insurance layer and second insurance layer']),
+  quoteSeat('SAJ',['second insurance layer and final attachment.']))
+const chain=panelSummary(groupRound,line)
+assert.deepEqual(chain.shared.map(span=>span.refs.map(x=>x.journal)),[['ASTIN','IME'],['IME','SAJ']])
+assert.equal(chain.shared[0].quote,'insurance layer')
+assert.equal(chain.shared[1].quote,'second insurance layer')
+for(const span of chain.shared)assert.equal(line.slice(span.start,span.end),span.quote)
+const onlyOne=quoteSeat('ASTIN',['First insurance layer','First insurance layer'])
+assert.equal(panelSummary({reviews:[onlyOne]},line).shared.length,0)
+const forced=quoteSeat('IME',['insurance layer'])
+Object.assign(forced.issues[0],{verified:true,start:6,end:21})
+assert.equal(panelSummary({reviews:[onlyOne,forced]},line).shared.length,0)
+assert.equal(panelSummary({reviews:[onlyOne,forced]},line).verified,2)
+const tooShort=quoteSeat('IME',['layer and second'])
+assert.equal(panelSummary({reviews:[onlyOne,tooShort]},line).shared.length,0)
+const neighbor=quoteSeat('IME',['unique plain-language anchor'],tex)
+const adjacentRound={reviews:[first.reviews[0],neighbor]}
+assert.equal(panelSummary(adjacentRound,tex).shared[0].refs.find(x=>x.journal==='NAAJ').adjacent,true)
+assert.match(panelMarkdown({versions:[{body:tex}],panel:[{...adjacentRound,version:0}]}),/NAAJ · 次要 1 · 以相邻原句定位/)
+console.log('V8 seat recovery, independent retries, cancelled requests, per-attempt usage, shared excerpts and comparison export passed.')
+
+// Only the paired original spans can cross the standalone submission boundary.
+const statement={page:3,quote:'For any feasible contract, loss is bounded.'}
+const argument={page:9,quote:'In the proof, one takes the limit from below.'}
+const sourceRow={source:2,doi:'10.1111/wrong',claim:'PRIVATE assessment',proof:'PRIVATE paraphrase',
+  statement:{...statement,start:25,end:70,note:'PRIVATE rationale'},argument:{...argument,extra:'PRIVATE summary'}}
+const doi='10.1016/j.insmatheco.2020.01.001'
+const study={read:[{doi:'10.1111/other'},{doi,title:'PRIVATE title',pages:['PRIVATE fulltext']}],
+  history:[{assessment:{rows:['PRIVATE history']}}],assessment:{rows:[sourceRow],challenge:'PRIVATE challenge'}}
+const expected=[{source:2,doi,statement,argument}]
+assert.deepEqual(studyExcerpts(study),expected)
+assert.deepEqual(studyExcerpts(),[])
+assert.deepEqual(studyExcerpts({assessment:study.assessment}),[])
+assert.deepEqual(studyExcerpts({...study,read:[{doi}]}),[])
+assert.deepEqual(studyExcerpts({...study,read:[{}, {doi:'bad DOI'}]}),[])
+for(const bad of [{source:0},{source:'2'},{argument:null},{argument:statement},
+  {statement:{page:-1,quote:statement.quote}},{argument:{page:1,quote:'x'.repeat(241)}}])
+  assert.deepEqual(studyExcerpts({...study,assessment:{rows:[{...sourceRow,...bad}]}}),[])
+assert.deepEqual(frozenExcerpts({theoremExcerpts:[{...sourceRow,doi}]}),expected)
+assert.throws(()=>frozenExcerpts({theoremExcerpts:[{bad:true}]}),/不完整/)
+assert.throws(()=>reviewPrompt(selected[0],boundary,expected,first.focus),/未截断原稿/)
+
+// Simulate the desk's event handlers in memory, without starting a browser.
+const listeners={},fields={'#reviewBody':{},'#reviewOffer':{},'#reviewCount':{},'#loadNotice':{},'#readResults':{}}
+globalThis.location={origin:'http://127.0.0.1:8773',hash:'#review'}
+globalThis.document={addEventListener:(k,f)=>listeners[k]=f,querySelector:s=>fields[s]||null,querySelectorAll:()=>[]}
+const {studio}=await import('../studio.js')
+const {refereeDesk}=await import('../referee.js')
+let local=true
+Object.defineProperties(studio,{online:{get:()=>true},local:{get:()=>local}})
+studio.badge=()=>''
+const queries=[],messages=[],copies=new Map()
+const sourceDoc={id:'research',title:'Selected draft',body:tex,study:structuredClone(study),panel:[{reviews:['PRIVATE review']}]}
+const ordinary={id:'ordinary',title:'Other draft',body:tex}
+const drafts=[sourceDoc,ordinary]
+const archive={get:id=>copies.get(id),list:()=>[...copies.values()],save(record){
+  copies.set(record.id,structuredClone(record))
+  return true
+}}
+studio.referee=fn=>fn(async prompt=>{
+  queries.push(prompt)
+  if(queries.length===6)throw new Error('temporary outage')
+  return json()
+})
+const desk=refereeDesk({archive,docs:()=>drafts,toast:v=>messages.push(v),icon:()=>'',journalTag:k=>k,
+  stamp:()=>'',esc:x=>String(x??''),navigate:(page,id)=>desk.render(id)})
+const choose=(field,props)=>listeners.change({target:{id:field,...props}})
+const toggle=()=>choose('attachEvidence',{checked:true})
+const click=key=>listeners.click({target:{closest:()=>({dataset:{referee:key}})}})
+async function waitDesk(){
+  for(let n=0;n<100;n++){
+    await new Promise(r=>setTimeout(r,2))
+    if(![...copies.values()].some(r=>['pending','running'].includes(r.status)))return
+  }
+  assert.fail('mock review did not settle')
+}
+local=false
+assert.ok(!desk.render('from=research').includes('id="attachEvidence"'))
+local=true
+assert.ok(!desk.render('from=ordinary').includes('id="attachEvidence"'))
+const preview=desk.render('from=research')
+assert.match(preview,/id="attachEvidence">/)
+assert.ok(preview.includes(statement.quote)&&preview.includes(argument.quote)&&!preview.includes('PRIVATE'))
+toggle()
+choose('reviewChoice',{value:'ordinary'})
+assert.equal(fields['#reviewOffer'].innerHTML,'')
+choose('reviewChoice',{value:'research'})
+assert.match(fields['#reviewOffer'].innerHTML,/id="attachEvidence">/)
+toggle()
+listeners.input({target:{id:'reviewBody',dataset:{},value:tex+' edit'}})
+assert.equal(fields['#reviewOffer'].innerHTML,'')
+click('run')
+await waitDesk()
+assert.equal(queries.length,4)
+assert.ok(queries.every(p=>!p.includes(doi)))
+assert.ok(!archive.list()[0].theoremExcerpts)
+desk.render('from=research')
+toggle()
+sourceDoc.study.assessment.rows[0].statement.quote='Source changed during preview.'
+click('run')
+await waitDesk()
+assert.equal(queries.length,4)
+assert.match(messages.at(-1),/已变化/)
+sourceDoc.study=structuredClone(study)
+desk.render('from=research')
+toggle()
+click('run')
+await waitDesk()
+const submitted=archive.list()[1]
+assert.equal(submitted.status,'paused')
+assert.deepEqual(submitted.theoremExcerpts,expected)
+assert.ok(!JSON.stringify(submitted).includes('PRIVATE'))
+assert.ok(desk.render(submitted.id).includes(statement.quote))
+drafts.splice(0,1)
+click('retry:IME')
+await waitDesk()
+assert.equal(queries.length,9)
+for(const p of queries.slice(4)){
+  assert.ok(p.includes(JSON.stringify(expected))&&p.endsWith(tex))
+  assert.ok(!p.includes('PRIVATE')&&!p.includes(full.summary))
+}
+const finalCopy=copies.get(submitted.id)
+assert.equal(finalCopy.status,'done')
+assert.equal(finalCopy.versions[0].body,tex)
+const md=panelMarkdown(finalCopy)
+for(const value of ['S2 · DOI '+doi,'定理 · 第 3 页','证明 · 第 9 页',statement.quote,argument.quote])
+  assert.ok(md.includes(value),value)
+assert.ok(!md.includes('PRIVATE'))
+console.log('Local-only excerpt preview, opt-in, edit reset, stale source, minimal frozen retry and export passed.')
+
+{
+  const pending={title:'Review test',versions:[{body:'A precise first part. Another later excerpt.'}],
+    panel:[{version:0,journals:['IME','SAJ','ASTIN'],reviews:[
+      {journal:'IME',decision:'major',issues:[{...issue,quote:'Another later excerpt',severity:'major'},issue]},
+      {journal:'SAJ',decision:'major',issues:[{...issue,quote:'A precise first part',severity:'major'}]}
+    ]}]}
+  const tasks=responseChecklist(pending)
+  assert.ok(tasks.indexOf('SAJ · 主要问题 1')<tasks.indexOf('IME · 主要问题 1'))
+  assert.match(tasks,/尚未完成的席位为 ASTIN/)
+  assert.match(tasks,/待人工定位/)
+  assert.equal((tasks.match(/作者回复及依据/g)||[]).length,3)
+}
+assert.match(scopeNote('[S3, p. 1, ¶1] [S4] [S3] [S2]',[{source:1},{source:1},{source:2}]),
+  /摘录来自 S1、S2。稿件中的 S3、S4 未附摘录/)
+assert.equal(scopeNote('[S3]',[]),'')

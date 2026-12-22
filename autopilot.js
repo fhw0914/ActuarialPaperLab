@@ -1,7 +1,7 @@
 import {previewBlock,simulationBlock} from './numerical.js'
 import {starter} from './starter.js'
-import {innovationReport as exportAssessment} from './workspace.js'
-import {phases,createJob,runPipeline,continueToDraft} from './pipeline.js'
+import {innovationReport as exportAssessment,accountForCall,usageRows} from './workspace.js'
+import {phases,createJob,runPipeline,continueToDraft,priorObjection} from './pipeline.js'
 import {journals,fmt} from './library.js'
 
 const key='apl-v3-latest'
@@ -87,6 +87,8 @@ export function autopilot(ui){
     const output=$('#flowResult')
     if(output){
       const current=$('#flowNow')
+      const keepUsage=!!current?.querySelector('.labLedger[open]')
+      const keepRanking=!!output.querySelector('.rankBox[open]')
       const signature=[state,state?.history?.length,state?.searchLog,state?.assessment,state?.critique,
         state?.read?.length,state?.skipped?.length,state?.experiment,state?.numericalNote,state?.doc?.time,state?.status,state?.innovation,running]
       // Batch and page callbacks mostly change status text. Preserve the
@@ -106,6 +108,8 @@ export function autopilot(ui){
         }
       }
       lastReport=signature
+      if(keepUsage)output.querySelector('.labLedger')?.setAttribute('open','')
+      if(keepRanking)output.querySelector('.rankBox')?.setAttribute('open','')
     }
     if($('#flowStart'))$('#flowStart').disabled=!!running
     if($('#direction'))$('#direction').disabled=!!running
@@ -133,6 +137,11 @@ export function autopilot(ui){
       job=createJob(topic,Number($('#flowLimit').value),0,$('#flowJournal').value,Number($('#flowCycles').value),{
         numerical:$('#flowNumerical').value==='1',stopAfterAssessment:$('#goal').value==='assess'
       })
+      const box=$('#priorObjection')
+      if(box?.checked){
+        job.prior=priorObjection(ui.projects.get(box.value))
+        if(!job.prior)return ui.toast('上次报告已变动。请重新选择要核对的异议。')
+      }
     }else{
       const saved=state&&ui.projects.get(state.id)
       if(!saved||deleting.has(saved.id))return ui.toast('课题已删除或正在删除。')
@@ -165,8 +174,6 @@ export function autopilot(ui){
           current()
           const result=await ask(stage)(prompt)
           current()
-          job.calls++
-          persist(job)
           return result
         }
         const verify=()=>{
@@ -185,7 +192,12 @@ export function autopilot(ui){
             retrieve:doi=>ui.retrieve(doi,signal),expand:ui.expand&&((terms,seeds)=>ui.expand(terms,seeds,signal)),
             scenarios:ui.scenarios&&(()=>ui.scenarios(signal)),simulate:ui.simulate&&(plan=>ui.simulate(plan,signal))})
         }finally{signal.removeEventListener('abort',abort)}
-      },true,usage=>{if(usage&&running===run)job.tokens+=(usage.input_tokens||0)+(usage.output_tokens||0)})
+      },true,(usage,stage,ms)=>{
+        if(running!==run)return
+        accountForCall(job,stage,usage,ms)
+        persist(job)
+        paint()
+      })
     }catch(err){
       if(running!==run)return
       job.status='paused'
@@ -352,6 +364,8 @@ export function autopilot(ui){
     const pages=read.reduce((n,s)=>n+(Number(s.pages)||0),0)
     const label=({running:'正在研究',assessed:'理论评估完成',paused:'任务已暂停',hold:'暂缓写作',done:'研究稿已完成'})[j.status]||'研究进度'
     const active=j.direction||j.topic
+    const ledger=usageRows(j)
+    const gaps=j.searchLog?.warnings?.length||0
     const fresh=j.searchLog?.freshCount
     const awaiting=j.status==='paused'&&history.length&&!j.searched&&!j.searchLog&&!read.length&&!j.assessment
     return `<div class="line flowHeading"><div><h3>${label}</h3>
@@ -366,7 +380,13 @@ export function autopilot(ui){
         ${awaiting?'':`<span>本轮 ${matches.length} 条相关题录${Number.isInteger(fresh)?' · 新增 '+fresh+' 条':''}</span>
         <span>精读 ${read.length} 篇 · ${fmt(pages)} 页</span>`}
         <span>累计 ${j.calls||0} 次模型返回 · 已统计 ${fmt(j.tokens||0)} tokens</span>
-      </div>`
+      </div>
+      ${ledger.length?`<details class="labLedger"><summary>各步骤用量与用时</summary>
+        ${ledger.map(x=>`<div><b>${e(x.name)}</b><span>${x.calls} 次 · ${x.seconds} 秒</span>
+          <span>输入 ${fmt(x.input)}　输出 ${fmt(x.output)}</span><strong>${fmt(x.tokens)} tokens</strong></div>`).join('')}
+        <small>输入含缓存。仅统计新版收到的模型响应，未返回的请求可能仍会计费。</small>
+      </details>`:''}
+      ${gaps?`<div class="scopeAlert">${icon('info',15)}<span>${gaps} 项外部检索未完成。已保留其他来源的结果，请在近邻论文中核对范围。</span></div>`:''}`
   }
   function report(){
     const j=state
@@ -376,6 +396,9 @@ export function autopilot(ui){
     const unread=(j.matches||[]).filter(doi=>!read.has(doi))
     return `<section class="flowLog panel">
       <div id="flowNow">${progress(j)}</div>
+      ${j.prior?`<details class="previousCheck"><summary>本次评估带入的上轮异议</summary>
+        <p>${e(j.prior.challenge)}</p>
+        ${ui.projects.get(j.prior.id)?`<a class="textLink" href="#research/project=${e(j.prior.id)}">查看上轮报告</a>`:''}</details>`:''}
       ${!running?`<div class="actions workNav">${button('download','导出研究报告')}
         ${button('adjust','以此为基础调整问题')}${button('new','新建其他课题')}</div>`:''}
       ${d?`<div class="flowDraft"><h3>${e(d.title)}</h3><div class="actions">
@@ -407,7 +430,7 @@ export function autopilot(ui){
     const matches=s.entries.filter(x=>!journal||x.paper.journal===journal).slice(0,6)
     const chips=[...s.directions,...s.methods]
     box.innerHTML=`<div class="panel titlePreview"><div class="line"><div><h2>四刊题录预检</h2>
-      <p class="muted">仅按题名匹配，尚未阅读全文。深度研究会另行检索和排序。</p></div><strong>${fmt(s.total)} 篇</strong></div>
+      <p class="muted">仅按题名筛选，尚未阅读全文。${s.relatedCount?'含 '+fmt(s.relatedCount)+' 条仅匹配部分专题的线索。':''}深度研究会另行检索和排序。</p></div><strong>${fmt(s.total)} 篇</strong></div>
       ${chips.length?'<div class="searchChips">'+chips.map(k=>'<span>'+e(k)+'</span>').join('')+'</div>':''}
       <div class="catalogTabs">${['',...Object.keys(journals)].map(k=>button('filter:'+k,(k||'全部')+' · '+fmt(k?s.counts[k]:s.total),'chip'+(k===journal?' active':''))).join('')}</div>
       ${matches.length?matches.map(({paper:p,reason})=>`<article class="topicRow">
@@ -437,6 +460,7 @@ export function autopilot(ui){
       <div class="line workNav"><a href="#research" class="textLink">${icon('arrow-left',16)} 新建研究</a><a href="#docs" class="textLink">全部记录</a></div>
       <div id="flowResult">${report()}</div></div>`
     const preset=handoff?handoff.get('topic').slice(0,600):''
+    const prior=handoff?.get('prior')&&local?priorObjection(ui.projects.get(handoff.get('prior'))):null
     const number=(name,values,fallback)=>{
       const n=handoff?.has(name)?Number(handoff.get(name)):null
       return values.includes(n)?n:fallback
@@ -453,6 +477,9 @@ export function autopilot(ui){
         <p>可以只写一个方向，也可以补充模型、假设或想证明的结论。</p></div>
         <fieldset class="flowForm" id="flowForm">
           <textarea aria-label="研究方向" placeholder="例如，当死亡率改善存在群体差异时，统一的年金定价会怎样影响长寿风险分担？" id="direction" maxlength="600" rows="3">${e(preset)}</textarea>
+          ${prior?`<div class="previousCheck"><label><input type="checkbox" id="priorObjection" value="${e(prior.id)}" checked> 复核上轮异议</label>
+            <details><summary>查看随本次评估提交的原题和异议</summary><p>${e(prior.topic)}</p><p>${e(prior.challenge)}</p></details>
+            <small>新课题另存，重新检索、独立判断。取消勾选后仅提交新问题。</small></div>`:''}
           <div class="flowControls"><div class="flowOptions">
             <label>查新范围<select id="flowCycles"><option value="0">保留原题</option>${[3,5,10].map(n=>`<option value="${n}" ${cycles===n?'selected':''}>可调题 · 每 ${n} 轮暂停</option>`).join('')}</select></label>
             <label>每轮精读目标<select id="flowLimit">${options([2,3,4,5,6],limit,' 篇')}</select></label>
@@ -502,7 +529,7 @@ export function autopilot(ui){
       const suggestion=state.critique?.nextTopic||(!state.assessment?.template&&state.assessment?.nextTopic)
       return ui.navigate('research',new URLSearchParams({topic:suggestion||state.direction||state.topic,
         stage:'assess',journal:state.journal||'',limit:state.limit,cycles:state.cycles||0,
-        numerical:state.numerical?'1':'0'}).toString())
+        numerical:state.numerical?'1':'0',prior:priorObjection(state)?.id||''}).toString())
     }
     if(command==='draft')return start(true,true).catch(err=>ui.toast(err.message))
     if(command==='download')return ui.download('研究与理论创新评估.md',exportAssessment(state,lookup))

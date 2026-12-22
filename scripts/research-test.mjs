@@ -62,6 +62,14 @@ const draft = await writePaper(params,async prompt => {
 })
 assert.ok(draft.includes('[S1, p. 1, ¶2]'))
 assert.ok(draft.includes('https://doi.org/'+paper.doi))
+{
+  const fromArchive=async cover=>writePaper({...params,sources:[{reading,
+    paper:{...paper,version:'Example · 仓储稿（版次待核）'},pages:[cover]}]},async()=>markdown)
+  const copy=await fromArchive('Downloaded from http://hdl.handle.net/1959.4/mock_123 in the archive')
+  assert.match(copy,/Example repository PDF \(Handle 1959.4\/mock_123\)/)
+  assert.doesNotMatch(copy,/version to verify/)
+  assert.doesNotMatch(await fromArchive('Handle: https://example.invalid/?secret=123'),/secret|invalid/)
+}
 await assert.rejects(writePaper(params,async () => markdown+' 10.9999/fake'),/DOI/)
 await assert.rejects(writePaper(params,async () => markdown+' [S99:E1]'),/对应/)
 await assert.rejects(writePaper(params,async () => markdown+' (Invented, 2024)'),/引文/)
@@ -137,6 +145,74 @@ await assert.rejects(readPaper(paper,['first fragment'],async () => {
   return 'broken'
 },undefined,{retries:20}), /JSON/)
 assert.equal(tries,2)
+
+// Retry just rejected page fragments. Whitespace-equivalent quotes retain
+// the PDF's original code-unit offsets and actual line breaks.
+{
+  const pages=['📄\n\nRisk\tand  liability\nlimits.','Claim totals change.','An appendix.','7']
+  const requests=[]
+  const result=await readPaper(paper,pages,async prompt=>{
+    const list=input(prompt).pages
+    requests.push(list.map(p=>p.page))
+    if(requests.length===1)return answer({summary:'discard this incomplete summary',
+      evidence:[{...example,quote:'Risk and liability limits.'},{...example,page:2,quote:'Claim totals change!'},
+        {...example,page:4,quote:'7'}]})
+    return answer({summary:'补读',evidence:list.map(witness)})
+  },undefined,{retries:1})
+  assert.deepEqual(requests,[[1,2,3,4],[2,3]])
+  assert.equal(result.evidence[0].quote,'Risk\tand  liability\nlimits.')
+  assert.equal(result.evidence[0].paragraph,2)
+  assert.deepEqual(result.evidence.map(e=>e.page),[1,2,3,4])
+  for(const e of result.evidence)assert.equal(pages[e.page-1].slice(e.start,e.end),e.quote)
+  assert.ok(!result.summary.includes('discard'))
+  for(const quote of ['a','claim totals change.','Claim totals change!','Claimtotals change.']){
+    await assert.rejects(readPaper(paper,[pages[1]],async()=>answer({summary:'x',evidence:[{...example,quote}]})),/匹配|过短/)
+  }
+  let attempts=0
+  await assert.rejects(readPaper(paper,pages,async()=>{attempts++;return answer({mismatch:'yes',summary:'x',evidence:[]})},
+    undefined,{retries:1}),/题录/)
+  assert.equal(attempts,1)
+  await assert.rejects(readPaper(paper,pages,async()=>answer({summary:'x',evidence:[]}),undefined,{retries:1}),/缺少/)
+}
+
+// A cancelled reading can resume only a verified prefix, with matching DOI,
+// page content, fragment boundaries and exact locators.
+{
+  const pages=Array.from({length:21},(_,i)=>'Page '+(i+1)+' contains a coverage example.')
+  const respond=msg=>answer({summary:'阅读摘要',evidence:input(msg).pages.map(witness)})
+  const snapshots=[]
+  await assert.rejects(readPaper(paper,pages,async msg=>{
+    if(input(msg).pages[0].page===21)throw Error('interrupted')
+    return respond(msg)
+  },undefined,{onPart:async cp=>{await Promise.resolve();snapshots.push(cp)}}),/interrupted/)
+  assert.deepEqual(snapshots.map(p=>p.parts.length),[1,2])
+  const checkpoint=snapshots[1]
+  const calls=[]
+  const resumed=await readPaper(paper,pages,async msg=>{
+    calls.push(input(msg).pages[0].page)
+    return respond(msg)
+  },undefined,{checkpoint,onPart:async cp=>snapshots.push(cp)})
+  assert.deepEqual(calls,[21])
+  assert.equal(resumed.evidence.length,21)
+  assert.equal(checkpoint.parts.length,2)
+  assert.deepEqual(await readPaper(paper,pages,async()=>assert.fail('no reread'),undefined,
+    {checkpoint:snapshots.at(-1)}),resumed)
+  const wrong=structuredClone(checkpoint)
+  wrong.parts[1].evidence[0].start++
+  for(const [prior,meta,text,start] of [[wrong,paper,pages,11],
+    [checkpoint,{...paper,doi:'10.1234/different'},pages,1],
+    [checkpoint,paper,[...pages.slice(0,-1),'An updated final page.'],1],
+    [{...checkpoint,segmentCount:42},paper,pages,1]]){
+    await assert.rejects(readPaper(meta,text,async msg=>{
+      assert.equal(input(msg).pages[0].page,start)
+      throw Error('rescan')
+    },undefined,{checkpoint:prior}),/rescan/)
+  }
+  let callsBeforeFailure=0
+  await assert.rejects(readPaper(paper,pages,async msg=>{callsBeforeFailure++;return respond(msg)},undefined,
+    {retries:1,onPart:async()=>{throw Error('storage failure')}}),/storage failure/)
+  assert.equal(callsBeforeFailure,1)
+}
 
 const paper2 = {...paper,doi:'10.1234/second',title:'Second example'}
 const reading2 = await readPaper(paper2,['Second example with cap.'],async () =>
@@ -225,6 +301,40 @@ for(const experiment of [null,async()=>null]){
 await assert.rejects(manuscript({...config,sections:{}},async()=>{
   return sections.core+'\nWe ran a Monte Carlo experiment with 1,000 replicates.'
 }),/未经执行/)
+await assert.rejects(manuscript({...config,sections:{}},async()=>{
+  return sections.core+'\nOur Monte Carlo study used 30,000 paths and yielded a mean error of 0.07.'
+}),/未经执行/)
+{
+  const cache={}
+  const calls=[]
+  const write=async prompt=>{
+    const {stage}=input(prompt)
+    calls.push(stage)
+    return sections[stage]+(calls.length===2?'\nMissing (2024) established this.':'')
+  }
+  await assert.rejects(manuscript({...config,sections:cache},write),/引文/)
+  assert.deepEqual(Object.keys(cache),['core'])
+  await manuscript({...config,sections:cache},write)
+  assert.deepEqual(calls,['core','application','application','opening'])
+  const legacy={core:sections.core+'\nSee (Missing, 2024).',application:sections.application}
+  calls.length=0
+  await manuscript({...config,sections:legacy,experiment:async()=>{
+    assert.equal(legacy.rebuildExperiment,true)
+    assert.equal(legacy.application,undefined)
+    return null
+  }},async prompt=>{const {stage}=input(prompt);calls.push(stage);return sections[stage]})
+  assert.deepEqual(calls,['core','application','opening'])
+}
+{
+  const extra=two.map(({paper,reading},i)=>{
+    const doi='10.1234/additional'+i
+    return {paper:{...paper,title:'Other analysis '+i,doi},reading:{...reading,doi}}
+  })
+  await assert.rejects(manuscript({...config,sources:[...two,...extra],sections:{}},async prompt=>{
+    const {stage}=input(prompt)
+    return stage==='opening'?sections.opening.replace('S1:E1','S3:E1').replace('S2:E1','S4:E1'):sections[stage]
+  }),/理论评估/)
+}
 const partial={}
 await assert.rejects(manuscript({...config,sections:partial},async prompt=>{
   if(input(prompt).stage!=='core')throw new Error('pause')

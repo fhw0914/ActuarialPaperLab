@@ -58,6 +58,14 @@ assert.ok(all('IBNR').entries.every(e=>/ibnr|incurred but not reported/i.test(e.
 assert.ok(all('重尾风险下的最优再保险').entries.every(e=>!e.reason.includes('extreme') || e.reason.includes('相邻术语')))
 assert.ok(all('扭曲风险度量下的最优再保险').entries.every(e=>/distort/i.test(e.paper.title)))
 assert.ok(all('尾部相依').entries[0].matched.includes('tail dependence'))
+const longQuery='车险经验定价，考虑非平稳报案延迟下的负信度与 Poisson 预测。对比 On the ordering of credibility factors。'
+const preview=starter(longQuery,papers)
+assert.equal(preview.entries[0].paper.doi,'10.1016/j.insmatheco.2021.10.005')
+assert.match(preview.entries[0].reason,/直接提及/)
+assert.ok(preview.entries.some(e=>/reporting delays/i.test(e.paper.title)))
+assert.ok(preview.relatedCount>0)
+assert.deepEqual(preview.entries,all(longQuery).entries.slice(0,6))
+assert.equal(all('On the ordering of credibility factors').entries[0].paper.doi,'10.1016/j.insmatheco.2021.10.005')
 
 // A paper from another venue, author metadata, or a title matching only
 // the method must not be used to fill a sparse result.

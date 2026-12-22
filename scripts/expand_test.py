@@ -103,8 +103,30 @@ class DiscoveryTest(unittest.TestCase):
         with patch.object(expand,"_query",side_effect=TimeoutError("sensitive internal text")):
             result=expand.expand(TOPIC,SEEDS)
         self.assertEqual(result["papers"],[])
-        self.assertEqual(len(result["warnings"]),4)
+        self.assertEqual(len(result["warnings"]),6)
+        self.assertTrue(any(expand._BIBLIOGRAPHY in w for w in result["warnings"]))
         self.assertNotIn("sensitive",str(result))
+
+    def test_crossref_fallback_uses_only_valid_dois(self):
+        def query(host,params):
+            self.assertEqual(host,expand._CROSS)
+            f=params["filter"]
+            if f.startswith("doi:"+SEEDS[0]):
+                return {"message":{"items":[
+                    {"DOI":SEEDS[0],"reference":[{"DOI":"10.9999/other"},{"DOI":"https://external.test"},
+                        {"DOI":"10.1111/x,doi:10.9999/not-seeded"},{"DOI":"10.9999/OTHER"}]},
+                    {"DOI":"10.9999/unknown","reference":[{"DOI":"10.9999/extra"}]}
+                ]}}
+            if f.startswith("doi:"):
+                self.assertEqual(f,"doi:10.9999/other")
+                return {"message":{"items":[dict(crossrow(),DOI="10.9999/other"),crossrow()]}}
+            return {"message":{"items":[]}}
+        with patch.object(expand,"_alex",side_effect=ValueError("HTTP 429")),patch.object(expand,"_query",side_effect=query):
+            result=expand.expand(TOPIC,SEEDS)
+        self.assertIn(expand._BIBLIOGRAPHY,result["providers"])
+        self.assertIn(expand._ALTERNATE,result["providers"])
+        self.assertEqual([p["doi"] for p in result["papers"]],["10.9999/other"])
+        self.assertNotIn("oa",result["papers"][0])
 
     def test_maximum(self):
         rows=[record("10.9999/r"+str(i),"Reinsurance contract "+str(i),None) for i in range(80)]

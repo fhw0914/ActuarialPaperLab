@@ -101,9 +101,24 @@ async function processTask(title,fn,inline=false,meter=()=>{}){
     check()
     if(!ready)throw new Error('请先在本机 Codex 中使用 ChatGPT 登录。')
     task.id=crypto.randomUUID()
-    const reply=await post('run',{prompt,stage,id:task.id},task.abort.signal)
-    task.id=null
-    use(reply.usage);meter(reply.usage)
+    const started=Date.now()
+    // Show elapsed time for the current request only. Keep the live region
+    // quiet and do not infer model progress from elapsed time.
+    const tick=()=>{
+      const node=inline?$('.flowMessage.inProgress'):$('#labProgress')
+      if(!node||active!==task||task.abort.signal.aborted)return
+      const s=Math.max(0,Math.floor((Date.now()-started)/1000))
+      node.dataset.waiting='本次请求已等待 '+Math.floor(s/60)+' 分 '+String(s%60).padStart(2,'0')+' 秒'
+    }
+    const clock=setInterval(tick,1000)
+    let reply
+    try{reply=await post('run',{prompt,stage,id:task.id},task.abort.signal)}
+    finally{
+      clearInterval(clock)
+      task.id=null
+      if(active===task)document.querySelectorAll('[data-waiting]').forEach(node=>node.removeAttribute('data-waiting'))
+    }
+    use(reply.usage);meter(reply.usage,stage,Math.max(0,Date.now()-started))
     check();return reply.result
   }
   try{return await fn(ask,task.abort.signal,check)}
@@ -287,9 +302,13 @@ async function execute(action,value){
         for(const [i,doi] of todo.entries()){
           const item=shelf.get(doi)
           const paper=plainPaper(catalog.get(doi))
-          const reading=await readPaper(paper,item.pages,ask('read'),(n,total)=>notify('论文 '+(i+1)+' / '+todo.length+' · 共 '+item.pages.length+' 页 · 已核对 '+n+' / '+total+' 段'))
+          const reading=await readPaper(paper,item.pages,ask('read'),(n,total)=>notify('论文 '+(i+1)+' / '+todo.length+' · 共 '+item.pages.length+' 页 · 已核对 '+n+' / '+total+' 段'),{
+            retries:1,checkpoint:item.readingCheckpoint,
+            async onPart(readingCheckpoint){check();await update(doi,{...item,readingCheckpoint})}
+          })
           check()
-          await update(doi,{...item,reading:{...reading,key:crypto.randomUUID()}})
+          const {readingCheckpoint,...clean}=item
+          await update(doi,{...clean,reading:{...reading,key:crypto.randomUUID()}})
         }
       })
       refresh();ui.toast('已完成全文精读，可核对逐页证据。');return

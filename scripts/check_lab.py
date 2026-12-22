@@ -67,7 +67,7 @@ def request(method,path,body=None,**extra):
     return result.status,data
 try:
     with patch('lab.connected',return_value=True):
-        assert json.loads(request('GET','/lab/status')[1])['version']==7
+        assert json.loads(request('GET','/lab/status')[1])['version']==8
         for name in lab.ASSETS:
             assert request('GET','/'+name)[0]==200
         for path in ['/.local/v6-example.json','/.local/v5-example.json','/.local/v4-example.json','/.local/example.json','/.env','/../scripts/lab.py','/scripts/export_pdf.py']:
@@ -98,4 +98,4 @@ finally:
     server.shutdown()
     server.server_close()
     worker.join()
-print('V7 HTTP session, private storage boundaries and PDF export contract passed.')
+print('V8 HTTP session, private storage boundaries and PDF export contract passed.')

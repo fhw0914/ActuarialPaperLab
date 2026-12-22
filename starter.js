@@ -59,7 +59,8 @@ const aspects = [
   ['索赔频率|赔款频率|出险频率|出险次数|索赔次数|赔付频率|索赔频数|赔款次数|索赔件数','claim frequency|claim count|frequency severity|number of claims'],
   ['赔款金额|索赔强度|损失程度|赔款强度|案均赔款','claim severity|claim size|severity|loss size'],
   ['保费定价|保费厘定|费率厘定|费率制定|保险定价|定价|保费','pricing|ratemaking|rate making|premium|tariff|insurance price'],
-  ['经验费率|奖惩系统|无赔款优待','bonus malus|experience rating|no claims bonus'],
+  ['经验费率|经验定价|经验厘价|奖惩系统|无赔款优待','bonus malus|experience rating|experience ratemaking|no claims bonus'],
+  ['延迟报案|迟报|报案延迟|报告延迟|延迟报告','reporting delay|reporting lag|delayed reporting|information delay|ibnr'],
   ['公平性|公平|歧视|偏见','fairness|fair pricing|discrimination|discriminatory|disparate impact'],
   ['可变年金|变额年金|变动年金','variable annuity'],
   ['风险度量|风险测度','risk measure|risk measurement|value at risk|expected shortfall'],
@@ -85,7 +86,7 @@ const techniques = [
   ['扭曲风险度量|扭曲风险测度|扭曲风险|扭曲测度|扭曲保费|扭曲函数|失真风险','distortion|distortion risk measure|distorted risk measure|distorted'],
   ['在险价值|风险价值','value at risk|var'],
   ['预期短缺|期望短缺|条件尾部期望','expected shortfall|conditional tail expectation|tvar|cvar|tail value at risk|conditional value at risk'],
-  ['可信度|信度|信赖度','credibility|buhlmann'],
+  ['可信度|信度|信赖度','credibility|credibilities|buhlmann'],
   ['广义线性模型|广义线性','generalized linear model|generalised linear model|glm'],
   ['广义加性模型|广义可加模型','generalized additive model|generalised additive model|gam'],
   ['机器学习','machine learning|deep learning|neural network|neural net|boosting|random forest|transformer|gradient boosted|xgboost'],
@@ -163,7 +164,14 @@ export function starter(topic,papers,limit=6) {
   const seen = new Set()
   const hasSubject = selected.some(g=>g.kind===0)
   const literal = normalize(query)
-  if (selected.length || doi) {
+  // A question can explicitly name an article from a different application.
+  // Don't let generic words or adjacent concepts filter that article out.
+  const words = s=>' '+s.replace(/[^a-z0-9]+/g,' ').trim()+' '
+  const input = words(literal)
+  const multi = selected.length>=3
+  const anchor = new Set(['credibility','reporting delay','bonus malus','chain ladder','lee carter','tail dependence',
+    'distortion','mean variance','stochastic dominance','stochastic order','cairns blake dowd','stop loss','ruin','risk sharing'])
+  if (selected.length || doi || input.length>=20) {
     for (const paper of papers) {
       if (!Object.hasOwn(counts,paper.journal) || !paper.doi) continue
       const id = paper.doi.toLowerCase()
@@ -176,24 +184,40 @@ export function starter(topic,papers,limit=6) {
         const word = g.test.exec(title)?.[0]
         if (word) hits.push({g,word})
       }
-      if (!doi && !hits.length) continue
+      const name = words(title)
+      const named = !doi && name.length>=20 && name.trim().split(' ').length>=3 && input.includes(name)
+      const related = multi && hits.some(h=>anchor.has(h.g.term))
+      if (!doi && !named && !hits.length) continue
       // Domain specificity matters more than cross-journal representation.
-      if (hasSubject && !hits.some(h=>h.g.kind===0)) continue
-      if (directions.length && !hits.some(h=>h.g.kind!==2)) continue
-      if (methods.length && !hits.some(h=>h.g.kind===2)) continue
-      if (selected.length>1 && hits.length<2) continue
+      const primary=(!hasSubject||hits.some(h=>h.g.kind===0)) &&
+        (!directions.length||hits.some(h=>h.g.kind!==2)) &&
+        (!methods.length||hits.some(h=>h.g.kind===2)) &&
+        (selected.length<=1||hits.length>=2)
+      if (!named && !primary && !related) continue
       counts[paper.journal]++
       const matched = [...new Set(hits.map(h=>h.word))]
       const nearby = hits.some(({g,word})=>g.term==='heavy tailed' && word.startsWith('extreme'))
-      const qualifier = hits.length<selected.length ? '部分匹配，' : nearby ? '相邻术语，' : ''
-      const reason = doi ? 'DOI 完全匹配' : qualifier+'题名含 '+matched.map(t=>'“'+t+'”').join('、')
+      const qualifier = !primary ? '专题线索，' : hits.length<selected.length ? '部分匹配，' : nearby ? '相邻术语，' : ''
+      const reason = doi ? 'DOI 完全匹配' : named ? '研究问题中直接提及此题名' : qualifier+'题名含 '+matched.map(t=>'“'+t+'”').join('、')
       const direct = hits.filter(({g,word})=>word.startsWith(g.term) || literal.includes(word)).length
-      const score = (title===literal ? 1000 : 0) + matched.length*20 + direct*2 +
+      const score = (named||title===literal ? 1000 : 0) + matched.length*20 + direct*2 +
+        (related ? 15*hits.filter(h=>anchor.has(h.g.term)).length : 0) +
         hits.reduce((n,h)=>n+[3,1,2][h.g.kind],0)
-      found.push({paper,matched,reason,score})
+      found.push({paper,matched,reason,score,named,primary,facets:hits.map(h=>h.g.term)})
     }
   }
   found.sort((a,b)=>b.score-a.score || b.paper.date.localeCompare(a.paper.date) || a.paper.doi.localeCompare(b.paper.doi))
-  return {directions,methods,terms,counts,total:found.length,
-    entries:found.slice(0,Math.max(0,limit)).map(({paper,matched,reason})=>({paper,matched,reason}))}
+  const featured=found.filter(row=>row.named)
+  if(multi){
+    for(const term of terms.filter(t=>anchor.has(t))){
+      if(featured.some(r=>r.facets.includes(term)))continue
+      const first=found.find(r=>r.facets.includes(term)&&r.matched.some(w=>w.startsWith(term)))||
+        found.find(r=>r.facets.includes(term))
+      if(first)featured.push(first)
+    }
+  }
+  const rows=[...new Set([...featured,...found])]
+  const relatedCount=rows.filter(r=>!r.primary&&!r.named).length
+  return {directions,methods,terms,counts,total:found.length,relatedCount,
+    entries:rows.slice(0,Math.max(0,limit)).map(({paper,matched,reason})=>({paper,matched,reason}))}
 }

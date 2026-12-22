@@ -52,6 +52,35 @@ const assessment=await run(async prompt=>{
   return answer(verdict)
 },sources,{title:'原方向'})
 assert.equal(calls,1)
+{
+  const text=article(1,['Assume an AR(1) ACF.\nTheorem 1. '+theorem,
+    'This conﬁrms Theorem\n1. However, the illustrative case is different.',
+    'Appendix A. Proof of Theorem 1. '+proof+' □'],[theorem,'illustrative case',proof])
+  const descriptive=article(4,['Claims are aggregated by the year of notification.'],['year of notification'])
+  const result=await run(async prompt=>{
+    const input=JSON.parse(prompt.split('\nINPUT_JSON\n')[1])
+    const one=input.sources.find(s=>s.source===1)
+    assert.equal(one.pairs[0].statement[0].page,1)
+    assert.equal(one.pairs[0].argument[0].page,3)
+    assert.equal(input.background.find(s=>s.source===3).excerpts[0].quote,'year of notification')
+    assert.ok(!input.sources.some(s=>s.source===3))
+    return answer(verdict)
+  },[text,b,descriptive])
+  assert.equal(result.verdict,'conditional')
+}
+{
+  for(const notice of ['The details are left to the reader.','The proof is omitted.',
+                       'We leave the details to the reader.','See Appendix A.']){
+    const incomplete=article(1,['Theorem 1. '+theorem,'Proof of Theorem 1. '+notice+' □'],[theorem,notice])
+    assert.equal((await run(never,[incomplete,b])).verdict,'hold')
+  }
+  const appendix=article(1,['Theorem 1. '+theorem+' The proof is provided in Appendix A.',
+    'Proof of Theorem 1. See Appendix A.','Appendix A. Proof of Theorem 1. '+proof+' □'],
+    [theorem,'See Appendix A.',proof])
+  const ok=await run(async()=>answer(verdict),[appendix,b])
+  assert.equal(ok.verdict,'conditional')
+  assert.equal(ok.rows[0].argument.page,3)
+}
 assert.equal(assessment.verdict,'conditional')
 assert.equal(assessment.rows.length,2)
 assert.ok(assessment.comparison.includes('[S1, p. 1, ¶1]') && assessment.comparison.includes('[S2, p. 1, ¶1]'))
@@ -90,6 +119,7 @@ for(const valid of [true,false]){
     return answer({verdict:'advance',fields:{comparison:valid?verdict.comparison:'[S1:E2] [S2:E1]',plan:'wrong'}})
   })
   assert.equal(fixed.verdict,valid?'conditional':'hold')
+  if(!valid)assert.match(fixed.comparison,/已定位 2 组命题与证明/)
   assert.equal(fixed.plan,verdict.plan)
 }
 assert.equal((await run(async()=>answer({...verdict,rows:[row,badProof]}))).verdict,'hold')

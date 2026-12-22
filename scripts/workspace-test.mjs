@@ -1,6 +1,11 @@
 // Offline exercise of the public workspace API. In-memory stores only.
 import assert from 'node:assert/strict'
-import {openWorkspace,innovationReport} from '../workspace.js'
+import {openWorkspace,innovationReport,accountForCall,usageRows,downloadName} from '../workspace.js'
+for(const suffix of ['-模拟审稿.md','-送审稿.md','-replication.zip','.pdf']){
+  const name=downloadName('Long/Title: '+'年'.repeat(180)+suffix)
+  assert.ok(name.endsWith(suffix)&&Buffer.byteLength(name)<=230&&!name.includes('/')&&!name.includes(':'))
+}
+assert.equal(downloadName('A.B.tex'),'A.B.tex')
 
 // The browser completes a write on the transaction, after cloning its input.
 // Keep state across reopens and allow read, write and delete failures separately.
@@ -253,3 +258,14 @@ assert.match(old,/Legacy topic/)
 assert.match(old,/Legacy finding/)
 assert.doesNotMatch(old,/undefined|\[object Object\]/)
 console.log('Workspace checks passed: isolated archives, checkpoints, fallback, deletion and Markdown evidence.')
+
+const tracked={calls:3,tokens:240,topic:'先前的课题'}
+accountForCall(tracked,'read',{input_tokens:91,cached_input_tokens:32,output_tokens:6},1040)
+accountForCall(tracked,'read',null,3800)
+accountForCall(tracked,'propose',{input_tokens:4,output_tokens:9},800)
+assert.equal(tracked.tokens,350)
+assert.equal(tracked.calls,6)
+assert.deepEqual(usageRows(tracked).map(r=>[r.name,r.tokens,r.calls,r.cached,r.seconds,r.unmetered]),
+  [['全文精读',97,2,32,5,1],['理论评估',13,1,0,1,0]])
+assert.match(innovationReport(tracked,new Map()),/缓存 32/)
+assert.match(innovationReport(tracked,new Map()),/1 次无用量信息/)

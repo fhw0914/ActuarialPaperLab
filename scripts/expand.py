@@ -19,6 +19,8 @@ _ALEX = "api.openalex.org"
 _CROSS = "api.crossref.org"
 _CITING = "OpenAlex · 引用种子论文"
 _REFERENCES = "OpenAlex · 种子论文的参考文献"
+_BIBLIOGRAPHY = "Crossref · 种子论文的参考文献"
+_ALTERNATE = "Crossref · 补充题名"
 _FIELDS = "id,doi,title,publication_date,authorships,primary_location,locations,type,is_retracted"
 _POOL = ThreadPoolExecutor(max_workers=3, thread_name_prefix="bibliography")
 _ALEX_LOCK = threading.Lock()
@@ -44,6 +46,8 @@ _ANCHORS = (
     "capital allocation", "tail dependence", "extreme losses", "insurance risk",
     "credit risk", "solvency capital", "cyber insurance", "catastrophe risk",
     "insurance premiums", "insurance contracts", "premium principles", "risk measures",
+    "experience rating", "credibility factors", "reporting delays", "claim frequency",
+    "dynamic credibility", "bonus malus", "claim counts", "experience ratemaking",
 )
 
 
@@ -71,7 +75,7 @@ def _query(host, params):
     try:
         deadline = time.monotonic() + 14
         conn.request("GET", "/works?" + urlencode(params), headers={
-            "User-Agent":"ActuarialLab/4.0 (open research discovery)",
+            "User-Agent":"ActuarialLab/8.0 (open research discovery)",
             "Accept":"application/json", "Accept-Encoding":"identity",
         })
         with conn.getresponse() as response:
@@ -107,6 +111,30 @@ def _cross(terms):
                            "select":"DOI,title,author,container-title,published", "rows":32})["message"]["items"]
 
 
+def _cross_bibliography(seeds):
+    """Follow deposited DOI edges, never arbitrary URLs or unstructured references."""
+    def fetch(ids,fields):
+        params={"filter":",".join("doi:"+d for d in ids),"select":"DOI,"+fields,"rows":len(ids)}
+        rows=_query(_CROSS,params)["message"]["items"]
+        return [row for row in rows if isinstance(row,dict) and str(row.get("DOI","")).lower() in ids]
+    seed_rows=fetch(seeds,"reference")
+    counts={}
+    for row in seed_rows:
+        refs={str(x.get("DOI","")).lower() for x in (row.get("reference") or []) if isinstance(x,dict)}
+        for doi in sorted(refs):
+            if oa.DOI.fullmatch(doi) and doi not in seeds:
+                counts[doi]=counts.get(doi,0)+1
+    if not counts:
+        raise ValueError("未找到可解析的参考文献 DOI")
+    # Bound query size, favour references shared by multiple seed articles.
+    selected=[]
+    for doi in sorted(counts,key=lambda d:-counts[d]):
+        if len(selected)>=32 or sum(len(d)+9 for d in selected)+len(doi)>1350:
+            break
+        selected.append(doi)
+    return fetch(selected,"title,author,container-title,published")
+
+
 def _seed_metadata(seeds):
     records = [r for r in _alex("doi:"+"|".join(seeds),len(seeds))
                if isinstance(r,dict) and re.fullmatch(r"https://openalex.org/W[0-9]{1,18}", str(r.get("id","")))
@@ -117,7 +145,7 @@ def _seed_metadata(seeds):
 
 
 def _warning(via,exc):
-    reason=str(exc) if re.fullmatch(r"HTTP \d{3}|未匹配到种子文献|检索响应过大",str(exc)) else "连接或响应异常"
+    reason=str(exc) if re.fullmatch(r"HTTP \d{3}|未匹配到种子文献|未找到可解析的参考文献 DOI|检索响应过大",str(exc)) else "连接或响应异常"
     if isinstance(exc,(TimeoutError,FutureTimeout)):
         reason = "连接超时"
     return via+" 检索未完成（"+reason+"）。"
@@ -169,7 +197,7 @@ def _oa_record(work,doi):
 
 
 def _paper(raw,via):
-    if via=="Crossref":
+    if via in ("Crossref",_BIBLIOGRAPHY,_ALTERNATE):
         doi=raw["DOI"].lower()
         title=_clean(raw["title"][0])
         venue=_clean(raw["container-title"][0],180)
@@ -215,7 +243,7 @@ def _score(paper,phrases,context):
         elif set(phrase).issubset(words):
             relevance=max(relevance,6+len(phrase))
     text=paper["venue"]+" "+paper["title"]
-    graph=paper["via"] in (_CITING,_REFERENCES)
+    graph=paper["via"] in (_CITING,_REFERENCES,_BIBLIOGRAPHY)
     if not relevance:
         # Older references may use different names for the same model.
         # Require both a subject match and at least two substantive words.
@@ -292,6 +320,11 @@ def expand(terms,seeds):
         except Exception as exc:
             lookup.cancel()
             warnings.append(_warning("OpenAlex · 种子论文匹配",exc))
+            if time.monotonic()<deadline:
+                jobs[_BIBLIOGRAPHY]=_POOL.submit(_cross_bibliography,seeds)
+                alternate=next((s for s in short+terms if s!=cross_terms[0] and len(_words(s))>=2),None)
+                if alternate:
+                    jobs[_ALTERNATE]=_POOL.submit(_cross,[alternate])
     done,_=wait(jobs.values(),timeout=max(0,deadline-time.monotonic()))
     records={}
     batches=[("OpenAlex · 种子论文",seed_rows)]
@@ -343,7 +376,7 @@ def expand(terms,seeds):
     # Reserve a few slots for closely related papers in each direction
     # even without a public PDF. An unread result may still defeat novelty.
     keep=set()
-    for via in (_CITING,_REFERENCES):
+    for via in (_CITING,_REFERENCES,_BIBLIOGRAPHY):
         keep.update([p["doi"] for p in distinct if p["via"]==via][:3])
     keep.update([p["doi"] for p in distinct if p["doi"] not in keep][:45-len(keep)])
     papers=[p for p in distinct if p["doi"] in keep]

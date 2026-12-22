@@ -1,4 +1,5 @@
 import {insertSimulation,assertExperiment} from './numerical.js'
+import {proofNotice,substantiveSpan} from './theorem.js'
 // All model I/O goes through ask(prompt). Source documents and model responses
 // are untrusted data. Nothing here reads a file or executes generated code.
 const LIMIT = 35000
@@ -129,59 +130,126 @@ function readingBatches(paper, pages) {
 
 class IdentityMismatch extends Error {}
 
-function verifyBatch(result, batch, pages) {
-  if (String(result.mismatch).toLowerCase() === 'true') throw new IdentityMismatch('提取的文献与所选题录不符，请核对题名、作者和 DOI。')
-  const summary = requireText(result.summary, '分段阅读摘要')
-  if (!Array.isArray(result.evidence)) throw new Error('模型没有返回逐页证据，无法完成核查。')
-  const covered = new Set()
-  const evidence = result.evidence.map(item => {
-    const page = Number(item?.page)
-    const piece = batch.find(p => p.page === page)
-    if (!piece) throw new Error('模型引用了本段之外的页码，请重新阅读。')
-    const quote = requireText(item.quote, '第 ' + page + ' 页引文')
-    const offset = piece.text.indexOf(quote)
-    if (offset < 0) throw new Error('第 ' + page + ' 页引文无法逐字匹配该段原文，未保存此篇阅读结果。')
-    if (quote.length > 240) throw new Error('第 ' + page + ' 页引文过长，请重新提取简短证据。')
-    const start = piece.start + offset
-    const end = start + quote.length
-    // Paragraph numbers are based on blank lines in the extracted text.
-    const paragraph = 1 + (pages[page-1].slice(0,start).match(/\r?\n(?:[ \t]*\r?\n)+/g)?.length || 0)
-    covered.add(page)
-    return {page, paragraph, start, end, quote, kind:requireText(item.kind || '其他','证据类型'),
-      note:requireText(item.note, '第 ' + page + ' 页的证据说明')}
-  })
-  const missed = batch.find(p => !covered.has(p.page))
-  if (missed) throw new Error('第 ' + missed.page + ' 页缺少可核查的证据，未完成全文阅读。')
-  return {summary, evidence}
+// Permit only changes to whitespace runs. Keep the original UTF-16 span so
+// all downstream checks still use page.slice(start,end) === quote.
+function excerpt(piece, item, pages) {
+  const page=piece.page
+  const wanted=requireText(item.quote,'第 '+page+' 页引文')
+  let offset=piece.text.indexOf(wanted), length=wanted.length
+  if(offset<0){
+    const needle=wanted.replace(/\s+/gu,' ')
+    const at=piece.text.replace(/\s+/gu,' ').indexOf(needle)
+    if(at<0)throw new Error('第 '+page+' 页引文无法逐字匹配该段原文，未保存此篇阅读结果。')
+    const positions=[]
+    for(let i=0;i<piece.text.length;i++){
+      if(i&&/\s/u.test(piece.text[i])&&/\s/u.test(piece.text[i-1]))continue
+      positions.push(i)
+    }
+    positions.push(piece.text.length)
+    offset=positions[at]
+    length=positions[at+needle.length]-offset
+  }
+  const start=piece.start+offset,end=start+length
+  const quote=pages[page-1].slice(start,end)
+  if(quote.length>240)throw new Error('第 '+page+' 页引文过长，请重新提取简短证据。')
+  if(!substantiveSpan(quote)&&quote!==piece.text.trim())
+    throw new Error('第 '+page+' 页引文过短，请提取可辨认的完整语句。')
+  const paragraph=1+(pages[page-1].slice(0,start).match(/\r?\n(?:[ \t]*\r?\n)+/g)?.length||0)
+  return {page,paragraph,start,end,quote,kind:requireText(item.kind||'其他','证据类型'),
+    note:requireText(item.note,'第 '+page+' 页的证据说明')}
+}
+
+function verifyBatch(result,batch,pages) {
+  // Older responses may omit this field. An explicit warning or ambiguous
+  // status must never silently turn into a verified match.
+  if(Object.hasOwn(result,'mismatch')&&![false,'false'].includes(result.mismatch))
+    throw new IdentityMismatch('提取的文献与所选题录可能不符，请核对题名、作者和 DOI。')
+  const summary=requireText(result.summary,'分段阅读摘要')
+  if(!Array.isArray(result.evidence))throw new Error('模型没有返回逐页证据，无法完成核查。')
+  const byPage=new Map(batch.map(p=>[p.page,[]]))
+  for(const item of result.evidence){
+    const list=byPage.get(Number(item?.page))
+    if(!list)throw new Error('模型引用了本段之外的页码，请重新阅读。')
+    list.push(item)
+  }
+  const missing=[],evidence=[]
+  let error
+  for(const piece of batch){
+    const items=byPage.get(piece.page)
+    try{
+      if(!items.length)throw new Error('第 '+piece.page+' 页缺少可核查的证据，未完成全文阅读。')
+      evidence.push(...items.map(item=>excerpt(piece,item,pages)))
+    }catch(err){
+      missing.push(piece)
+      error??=err
+    }
+  }
+  return {summary,evidence,missing,error}
+}
+
+// Hash the exact extracted pages and batch boundaries, without copying the
+// PDF text into the checkpoint. A changed edition invalidates all segments.
+async function readingCheckpoint(meta,pages,batches,prior) {
+  const layout=batches.map(b=>b.map(p=>[p.page,p.start,p.text.length]))
+  const bytes=new TextEncoder().encode(JSON.stringify([meta,pages,layout]))
+  const digest=await crypto.subtle.digest('SHA-256',bytes)
+  const signature=Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('')
+  const state={version:1,doi:meta.doi,pageCount:pages.length,segmentCount:batches.length,signature,parts:[]}
+  if(!prior||!Object.keys(state).filter(k=>k!=='parts').every(k=>prior[k]===state[k])||
+     !Array.isArray(prior.parts)||prior.parts.length>batches.length)return state
+  for(const [i,part] of prior.parts.entries()){
+    try{
+      const {summary,evidence,error}=verifyBatch(part,batches[i],pages)
+      if(error||evidence.some((e,j)=>['page','paragraph','start','end','quote'].some(k=>part.evidence[j][k]!==e[k])))break
+      state.parts.push({summary,evidence})
+    }catch{break}
+  }
+  return state
+}
+
+async function readBatch(meta,batch,pages,ask,retries) {
+  let pending=batch
+  const retained=[]
+  for(let attempt=0;;attempt++){
+    const instructions=attempt?readingTask.replace('8–18 words, at most 160','5–10 words, at most 90'):readingTask
+    // Transport and cancellation errors are never turned into validation retries.
+    const raw=await request(ask,instructions,{paper:meta,pages:pending})
+    try{
+      const {summary,evidence,missing,error}=verifyBatch(decode(raw),pending,pages)
+      if(error){
+        retained.push(...evidence)
+        pending=missing
+        throw error
+      }
+      if(!retained.length)return {summary,evidence}
+      // Discard the first, incomplete summary. Retain only notes tied to
+      // accepted excerpts and the summary of the corrected page fragments.
+      return {summary:[...retained.map(e=>'第 '+e.page+' 页 · '+e.note),summary].join('\n'),
+        evidence:[...retained,...evidence].sort((a,b)=>a.page-b.page)}
+    }catch(error){
+      if(attempt||!(retries>=1)||error instanceof IdentityMismatch)throw error
+    }
+  }
 }
 
 export async function readPaper(paper, pages, ask, progress = () => {}, opts = {}) {
-  const meta = paperMeta(paper)
-  const batches = readingBatches(meta, pages)
-  const evidence = [], summaries = []
-  progress(0, batches.length)
-  // Serial calls keep local Codex usage predictable and stop on first failure.
-  for (const [i, batch] of batches.entries()) {
-    let part
-    const input = {paper:meta, pages:batch}
-    for (let attempt = 0; ; attempt++) {
-      // Transport and cancellation errors bypass the validation retry.
-      const instructions = attempt ? readingTask.replace('8–18 words, at most 160', '5–10 words, at most 90') : readingTask
-      const raw = await request(ask, instructions, input)
-      try {
-        part = verifyBatch(decode(raw), batch, pages)
-        break
-      } catch (error) {
-        if (attempt || !(opts.retries >= 1) || error instanceof IdentityMismatch) throw error
-      }
-    }
-    const first = batch[0].page, last = batch.at(-1).page
-    const label = first === last ? first : first + '–' + last
-    summaries.push(batches.length === 1 ? part.summary : '第 ' + label + ' 页 · ' + part.summary)
-    evidence.push(...part.evidence)
+  const meta=paperMeta(paper)
+  const batches=readingBatches(meta,pages)
+  const checkpoint=opts.checkpoint||opts.onPart?
+    await readingCheckpoint(meta,pages,batches,opts.checkpoint):{parts:[]}
+  progress(checkpoint.parts.length,batches.length)
+  for(let i=checkpoint.parts.length;i<batches.length;i++){
+    const part=await readBatch(meta,batches[i],pages,ask,opts.retries)
+    checkpoint.parts.push(part)
+    if(opts.onPart)await opts.onPart(structuredClone(checkpoint))
     progress(i+1,batches.length)
   }
-  return {summary:summaries.join('\n\n'), evidence, doi:meta.doi, pageCount:pages.length, segmentCount:batches.length}
+  const summaries=checkpoint.parts.map(({summary},i)=>{
+    const first=batches[i][0].page,last=batches[i].at(-1).page
+    return batches.length===1?summary:'第 '+(first===last?first:first+'–'+last)+' 页 · '+summary
+  })
+  return {summary:summaries.join('\n\n'),evidence:checkpoint.parts.flatMap(p=>p.evidence),
+    doi:meta.doi,pageCount:pages.length,segmentCount:batches.length}
 }
 
 const researchRules = guard + `
@@ -207,9 +275,23 @@ const directions = {
 
 // All sources must be represented. Pass every excerpt when possible. If the
 // context is tight, round-robin between papers, keeping whole items with IDs.
+function consultedCopy(version,pages){
+  // Never insert filenames, arbitrary PDF links or account-specific URLs.
+  // Only a handle printed on the deposit cover may supplement the DOI.
+  const [provider]=String(version||'').split(' · ')
+  const label=/^[a-z][a-z0-9 .&()-]{1,44}$/i.test(provider)?provider+' ':''
+  if(version?.includes('预印本'))return 'Page citations refer to the '+label+'preprint PDF'
+  if(!version?.includes('仓储稿'))return ''
+  const cover=String(pages?.[0]||'').slice(0,2000)
+  const handle=cover.match(/\b(?:downloaded from|handle|permanent link|persistent link)\s*:?\s*https?:\/\/hdl\.handle\.net\/(\d+(?:\.\d+)*\/[\w.-]{1,90})(?=\s|$)/i)?.[1]
+  const id=handle?' (Handle '+handle.replace(/\.+$/,'')+')':''
+  return 'Page citations refer to the '+label+'repository PDF'+id+'. Pagination may differ from the journal edition'
+}
 function evidencePack(sources, budget, priorityIds = new Set()) {
-  const all = sources.map(({paper,reading}, i) => {
+  const all = sources.map(({paper,reading,pages}, i) => {
     const meta = paperMeta(paper)
+    const copy=consultedCopy(meta.version,pages)
+    if(copy)meta.copy=copy
     if (reading?.doi && meta.doi && reading.doi.toLowerCase() !== meta.doi.toLowerCase()) {
       throw new Error('阅读记录与文献 DOI 不一致，请重新选择文献。')
     }
@@ -426,13 +508,17 @@ function manuscriptFrom(raw) {
 
 const referencesHeading = /^#{1,6}[ \t]+(?:\d+[. \t]+)?(?:references|bibliography|参考文献)[ \t]*$/im
 
-function finishManuscript(result, original, pack, used) {
+function checkProvenance(result, original) {
   if (/<\/?(?:script|iframe|object|embed|form)\b/i.test(result)) throw new Error('模型输出中包含非论文内容。')
   // New citations must go through the exact source tokens. Preserve the
   // author's own citations verbatim even if they predate this workspace.
-  for (const [token] of result.matchAll(/\([A-Z][A-Za-z'.-]+(?: et al\.| (?:and|&) [A-Z][A-Za-z'.-]+)?,? (?:19|20)\d\d[a-z]?\)|\\cite\w*\{[^}\n]+\}|https?:\/\/[^\s)]+/g)) {
+  for (const [token] of result.matchAll(/\([A-Z][A-Za-z'.-]+(?: et al\.| (?:and|&) [A-Z][A-Za-z'.-]+)?,? (?:19|20)\d\d[a-z]?\)|\b[A-Z][\p{L}’'.-]*\p{Ll}(?: et al\.| (?:and|&) [A-Z][\p{L}’'.-]+)?\s*\((?:19|20)\d\d[a-z]?\)|\\cite\w*\{[^}\n]+\}|https?:\/\/[^\s)]+/gu)) {
     if (!original.includes(token)) throw new Error('检测到未经证据编号核实的新增引文或链接。')
   }
+}
+
+function finishManuscript(result, original, pack, used) {
+  checkProvenance(result,original)
   if (referencesHeading.test(result) && !referencesHeading.test(original)) {
     throw new Error('检测到模型自行添加的文献表，未采用该稿。参考文献应由已核查题录生成。')
   }
@@ -449,7 +535,7 @@ function finishManuscript(result, original, pack, used) {
     if ((doi && prior.has(doi.toLowerCase())) || original.includes('[' + id + '] ')) continue
     const year = String(date).slice(0,4)
     const venue = paper.venue || directions[journal]?.split('. ')[0] || journal
-    const versionNote=paper.version?.includes('预印本')?'Preprint consulted, pagination refers to the preprint':paper.version?.includes('仓储稿')?'Repository copy consulted, version to verify':''
+    const versionNote=paper.copy||''
     const line = [authors.join(', '), year && '(' + year + ')', title, venue, versionNote, doi && 'https://doi.org/' + doi]
       .filter(Boolean).join('. ').replace(/[\r\n]+/g,' ')
     refs.push('[' + id + '] ' + line)
@@ -577,7 +663,7 @@ function eligibleSources(sources) {
 }
 
 function substantive(item) {
-  return Boolean(item?.quote?.trim()) && !/^(?:文献|参考文献|页眉|封面|题录|目录|references?|front matter|metadata)$/i.test(item.kind)
+  return substantiveSpan(item?.quote) && !/^(?:文献|参考文献|页眉|封面|题录|目录|references?|front matter|metadata)$/i.test(item.kind)
 }
 
 // Resolve both the model's raw locator and the page notation seen by the author.
@@ -709,6 +795,11 @@ decision changes and under which parameter values the change vanishes. Do not in
 Stress-test a key condition, give a boundary, counterexample or dependence failure, and discuss which
 parts cannot be identified from practice. A future validation plan must state a comparator, data split,
 metric, uncertainty measure and outcome that would reject the claim. Keep adverse or null outcomes visible.
+Before reusing a previously derived quantity, recompute it from its definition at the actual design.
+In particular, a binding constraint or zero coefficient does not imply a zero marginal effect.
+For an optimality argument with a budget, retain every coordinate of a feasible displacement and
+account for every gradient term before dropping any terms by sign. Show the intermediate check
+for any new boundary. If a check fails, qualify or omit the unsupported extension.
 ## 6. Conclusion
 Summarise only what follows from the argument and the illustrative calculation. Name a remaining question.
 The result is conditional on the paper's assumptions and limited comparison set. No global novelty claim.`
@@ -716,6 +807,7 @@ The result is conditional on the paper's assumptions and limited comparison set.
 const openingTask = sectionRules + `
 Write the front of the supplied manuscript last. Read the core and application to capture the actual
 result, domain, limiting case and caveats. Do not add new theorems or alter the question.
+Do not promote an extension with inconsistent numerical or derivative claims to the abstract.
 # A specific, descriptive English title
 ## Abstract
 One paragraph of 130–200 words on the decision, model, conditional result, benchmark and limits. Do not
@@ -754,13 +846,25 @@ function checkSection(text, stage) {
   }
 }
 
+// Restrict these checks to claims about the author's own executed work.
+// Discussing a simulation in prior literature or a future test is allowed.
+function claimsExperiment(raw){
+  const text=raw.replace(/\s+/g,' ')
+  return /\bwe (?:ran|performed|conducted|executed|carried out) (?:a |an |the )?(?:monte carlo|simulation|numerical experiment|empirical study)\b/i.test(text)||
+    /\bwe (?:simulated|generated|drew) [\d,]+ (?:random )?(?:samples|draws|paths|replications)\b/i.test(text)||
+    /\bour (?:(?:monte carlo|simulation|numerical|empirical) (?:stud(?:y|ies)|experiments?|results|estimates)|simulations?|experiments?) (?:used|reported|yielded|confirmed|revealed|demonstrated|(?:show|confirm|reveal|demonstrate)s?)\b/i.test(text)
+}
+
 export async function manuscript({topic, journal='IME', sources=[], assessment,critique,sections={},experiment=null},ask,progress=()=>{}) {
   if (!['advance','conditional'].includes(assessment?.verdict)) throw new Error('创新性审查尚未通过，已停止写作。')
+  if (assessment.rows?.some(row=>proofNotice(row.argument?.quote)))
+    throw new Error('对照的证明片段仅说明证明被省略或另附，请补充证明全文后重新评估。')
   const question = requireText(topic,'研究问题')
   const eligible = eligibleSources(sources)
   const full = evidencePack(sources,Infinity)
   const grounding = supports(requireText(assessment.comparison,'审查原文对照'),full)
-  if (comparisonCount(grounding.papers,eligible) < 2) throw new Error('审查依据与当前文献不符，请重新审查。')
+  const compared = new Set([...grounding.papers].filter(id=>eligible.has(id)))
+  if (compared.size < 2) throw new Error('审查依据与当前文献不符，请重新审查。')
   const proposal = {verdict:assessment.verdict}
   for (const key of ['title','comparison','gap','challenge','plan']) {
     proposal[key] = requireText(assessment[key],'审查内容').split('\n待补读题录 · ')[0]
@@ -772,6 +876,7 @@ export async function manuscript({topic, journal='IME', sources=[], assessment,c
   async function section(stage,task,prior) {
     const payload = {...input,stage,...prior}
     const budget=experiment||critique?85000:stage==='core'?LIMIT:60000
+    if(stage==='opening')task+='\nIn section 1 cite substantive evidence from at least two of the compared papers ('+[...compared].join(', ')+'). Use their raw evidence tokens. Other papers may supplement this comparison.'
     if(proposal.proofComparison)task+='\nUse the checked theorem comparison to specify exactly which proof step ceases to hold or must be replaced. Distinguish direct consequences from additional results. Do not claim priority.'
     if(critique)task+='\nThe independent challenge contains a proposed mechanism, a reduction attempt and objections. Check them afresh, fix any errors, and prove the precise result that survives. Keep sources distinct from new deductions.'
     if(experiment&&stage==='core')task+='\nIf mathematically relevant, specify an illustrative special case. No experiment has yet run. Do not prescribe draws, promise a simulation or claim any experimental result.'
@@ -781,18 +886,35 @@ export async function manuscript({topic, journal='IME', sources=[], assessment,c
 The experiment field contains actual local Python Monte Carlo output conditional on hypothetical parameters. A fixed Table 1 and Figure 1 will be inserted at the end of section 4. Never make a table or figure yourself.
 In section 4 interpret the reported series and uncertainty in the units of the contract. Distinguish an analytic benchmark from another simulated payoff. Do not invent values, datasets, validation, statistical significance or additional experiments. Refer to the figures without copying the entire table. State if the simulation checks only a special case. Never label the executed calculation as future work.`
     const pack = evidencePack(sources,contextBudget(task,payload,budget),grounding.ids)
-    const raw = unwrap(sections[stage] || await request(ask,task,{...payload,sources:pack},budget))
-    checkSection(raw,stage)
-    if(/<!--\s*\/?actuarial-simulation\s*-->/.test(raw)||(!input.experiment&&
-       /\b(?:we (?:ran|performed|conducted|executed|carried out) (?:a |an |the )?(?:monte carlo|simulation|numerical experiment|empirical study)|we (?:simulated|generated|drew) [\d,]+ (?:samples|draws|paths|replications)|our (?:simulations?|experiments?|empirical results) (?:show|confirm|reveal|demonstrate))\b/i.test(raw)))
-      throw new Error('章节包含未经执行的实验声明或模拟区域，请重新生成并核查。')
-    const sectionSources = supports(raw,pack)
-    if (stage === 'opening' && comparisonCount(sectionSources.papers,eligible) < 2) {
-      throw new Error('引言未对照两篇可核查原文，未生成完整稿。')
+    function validate(raw){
+      checkSection(raw,stage)
+      checkProvenance(raw,'')
+      if(/<!--\s*\/?actuarial-simulation\s*-->/.test(raw)||(!input.experiment&&claimsExperiment(raw)))
+        throw new Error('章节包含未经执行的实验声明或模拟区域，请重新生成并核查。')
+      if(stage==='opening'){
+        const intro=raw.slice(raw.search(/^##[ \t]+1[.): \t]/m))
+        if(comparisonCount(supports(intro,pack).papers,compared)<2)
+          throw new Error('引言未核对理论评估中的至少两篇原文，请保留对应证据编号。')
+      }
+      const cited=new Set()
+      const section=align(raw,pack,'',cited)
+      for(const id of cited)used.add(id)
+      if(stage!=='opening')sections[stage]=raw
+      return section
     }
-    const section=align(raw,pack,'',used)
-    if(stage!=='opening')sections[stage]=raw
-    return section
+    // Old checkpoints may contain a citation that was previously rejected
+    // only after assembly. Rebuild just that section and its dependants.
+    if(sections[stage]){
+      try{return validate(unwrap(sections[stage]))}
+      catch{
+        delete sections[stage]
+        if(stage==='core'){
+          delete sections.application
+          if(experiment)sections.rebuildExperiment=true
+        }
+      }
+    }
+    return validate(unwrap(await request(ask,task,{...payload,sources:pack},budget)))
   }
   progress('1/3 · 推导基准模型与核心命题')
   const core = await section('core',coreTask,{})

@@ -1,3 +1,18 @@
+// Preserve report types even when two downloads share a long paper title.
+export function downloadName(name){
+  const clean=String(name).replace(/[/\\:*?"<>|\x00-\x1f]/g,'-').trim()
+  const suffix=clean.match(/(?:-(?:模拟审稿|逐条回复|送审稿|理论差异|四刊模拟会审|理论创新评估|创新性判断|评阅|修订清单|figure|replication))?\.[a-z0-9]{1,8}$/i)?.[0]||''
+  const stem=clean.slice(0,clean.length-suffix.length)
+  const encoder=new TextEncoder()
+  let room=230-encoder.encode(suffix).length,out=''
+  for(const char of stem){
+    room-=encoder.encode(char).length
+    if(room<0||out.length>=85)break
+    out+=char
+  }
+  return (out.trim()||'ActuarialLab')+suffix
+}
+
 // A reader report contains its own frozen submission. Editing/deleting a draft
 // does not modify the report. Only failed IndexedDB writes need a local backup.
 export async function openWorkspace(onError=()=>{}){
@@ -144,8 +159,30 @@ export async function openWorkspace(onError=()=>{}){
   return {projects,reports}
 }
 
+const stages={search:'文献检索',read:'全文精读',propose:'理论评估',design:'实验设计',draft:'英文写作',review:'评阅',revise:'修订'}
+export function accountForCall(job,stage,usage,elapsed=0){
+  if(!Object.hasOwn(stages,stage))stage='other'
+  const ledger=job.ledger??={}
+  const row=ledger[stage]??={calls:0,unmetered:0,input:0,output:0,cached:0,elapsed:0}
+  row.calls++
+  job.calls=(job.calls||0)+1
+  row.elapsed+=Math.max(0,elapsed)
+  if(!usage){row.unmetered++;return}
+  row.input+=usage.input_tokens||0
+  row.output+=usage.output_tokens||0
+  row.cached+=usage.cached_input_tokens||0
+  job.tokens=(job.tokens||0)+(usage.input_tokens||0)+(usage.output_tokens||0)
+}
+export function usageRows(job){
+  return Object.entries(job.ledger||{}).map(([stage,r])=>({
+    ...r,name:stages[stage]||'其他',seconds:Math.round(r.elapsed/1000),tokens:r.input+r.output
+  }))
+}
 export function innovationReport(job,lookup){
   const lines=['# 研究与理论创新评估',job.originalTopic||job.topic,'各项判断限于核对过的文献。未核得的全文及未证明的结论需另行确认。']
+  if(job.prior)lines.push('## 调整前的问题与异议',job.prior.topic,job.prior.challenge)
+  if(job.calls)lines.push('## 已记录的模型用量',job.calls+' 次返回，共 '+job.tokens+' tokens。输入包含缓存，取消或失败的请求可能不在统计内。')
+  for(const r of usageRows(job))lines.push(r.name+' · '+r.calls+' 次 · 输入 '+r.input+'（缓存 '+r.cached+'），输出 '+r.output+' · '+r.seconds+' 秒'+(r.unmetered?' · '+r.unmetered+' 次无用量信息':''))
   for(const [index,step] of [...(job.history||[]),job].entries()){
     const {assessment:a,critique:c,innovation:k,read=[],searchLog:s}=step
     lines.push('## 第 '+(index+1)+' 轮',step.direction||step.topic||a?.title,
@@ -160,7 +197,10 @@ export function innovationReport(job,lookup){
     if(step.terms?.length)lines.push('### 检索词',step.terms.join(' / '))
     if(read.length)lines.push('### 已读全文',...read.map(({doi,origin,pages},i)=>
       'S'+(i+1)+' · '+(lookup.get(doi)?.title||doi)+' · '+origin+' · '+pages+' 页　https://doi.org/'+doi))
-    if(s?.ranking)lines.push('### 检索记录',...(s.warnings||[]),...s.ranking.map(p=>p.doi+'　'+p.reason))
+    if(s?.ranking)lines.push('### 检索记录',(s.providers||[]).join('、'),...(s.warnings||[]),...s.ranking.map(p=>{
+      const label=read.some(v=>v.doi===p.doi)?'已核验全文':'待核查'
+      return label+' · '+(lookup.get(p.doi)?.title||'')+'　https://doi.org/'+p.doi+'　'+p.reason
+    }))
     if(step.skipped?.length)lines.push('### 未完成全文核验',...step.skipped.map(x=>x.doi+'　'+x.reason))
   }
   return lines.filter(Boolean).join('\n\n')

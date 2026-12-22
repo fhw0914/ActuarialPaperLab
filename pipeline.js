@@ -8,6 +8,15 @@ import {discover} from './discovery.js'
 import {assess, manuscript, writePaper, readPaper} from './research.js'
 
 export const phases=['扩展检索','全文精读','理论评估','理论推导','算例与写作','逐轮评改','导出稿件']
+// The original objections follow a manual adjustment only with explicit
+// selection. A new search never inherits a verdict, source IDs or a draft.
+export function priorObjection(project){
+  if(!project||project.status!=='hold')return null
+  const challenge=[project.critique?.reason,project.critique?.counterexample,project.assessment?.challenge]
+    .filter(x=>typeof x==='string'&&x.trim()).join('\n').slice(0,750)
+  if(!challenge)return null
+  return {id:project.id,topic:project.direction||project.topic,challenge}
+}
 export function createJob(topic,limit=3,rounds=0,journal='',cycles=0,{stopAfterAssessment=true,numerical=false}={}){
   topic=topic.trim()
   if(!topic||topic.length>600)throw new Error('请输入研究方向，最多 600 字。')
@@ -115,10 +124,18 @@ export async function runPipeline(job,io,engine=defaults){
         try{
           const reading=await engine.readPaper(metadata(p),item.pages,async prompt=>{
             try{return await call('read')(prompt)}catch(e){failedCall=true;throw e}
-          },(n,total)=>update(item.pages.length+' 页，已核验 '+n+' / '+total+' 段'),{retries:1})
+          },(n,total)=>update(item.pages.length+' 页，已核验 '+n+' / '+total+' 段'),{
+            retries:1,checkpoint:item.readingCheckpoint,
+            async onPart(readingCheckpoint){
+              check()
+              if(shelf.get(doi)?.pages!==item.pages)throw new Error('阅读中原文已被替换，已停止保存。')
+              await io.update(doi,{...item,readingCheckpoint})
+            }
+          })
           check()
           if(!validSource({...item,reading},p))throw new Error('证据未覆盖每一页')
-          await io.update(doi,{...item,reading:{...reading,key:crypto.randomUUID()}})
+          const {readingCheckpoint,...clean}=item
+          await io.update(doi,{...clean,reading:{...reading,key:crypto.randomUUID()}})
         }catch(e){
           check()
           if(failedCall)throw e
@@ -136,7 +153,7 @@ export async function runPipeline(job,io,engine=defaults){
     const nearby=job.matches.filter(d=>!job.read.some(r=>r.doi===d)).slice(0,15).map(d=>metadata(index.get(d)))
     const previous=job.history.at(-1)
     const prior=v5&&previous?{...previous.assessment,topic:previous.topic,
-      challenge:[previous.critique?.reason,previous.critique?.counterexample,previous.assessment.challenge].filter(Boolean).join('\n')}:previous?.assessment
+      challenge:[previous.critique?.reason,previous.critique?.counterexample,previous.assessment.challenge].filter(Boolean).join('\n')}:previous?.assessment||job.prior
     job.assessment=v4?
       await engine.scrutinize(topic,verified(),nearby,call('propose'),prior):
       await engine.assess(topic,verified(),nearby,call('propose'))
@@ -202,6 +219,11 @@ export async function runPipeline(job,io,engine=defaults){
     step(3,'组织英文论文与数学论证…')
     job.sections??={}
     const experiment=async core=>{
+      if(job.sections.rebuildExperiment){
+        delete job.experiment
+        delete job.numericalNote
+        delete job.sections.rebuildExperiment
+      }
       if(job.numericalNote)return null
       if(!job.experiment){
         step(4,'根据模型与命题设计实验，调用本机 Python 运行 Monte Carlo 模拟…')

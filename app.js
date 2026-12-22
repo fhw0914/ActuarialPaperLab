@@ -1,4 +1,4 @@
-import {openWorkspace,innovationReport} from './workspace.js'
+import {openWorkspace,innovationReport,downloadName} from './workspace.js'
 import {refereeDesk} from './referee.js'
 import {previewBlock,experimentPattern,simulationBlock,chartSVG} from './numerical.js'
 import {toLatex} from './latex.js'
@@ -42,7 +42,7 @@ function shell(){
     <nav id="nav">${['home','research','review','library'].map(k=>`<a href="#${k}" ${current===k?'aria-current="page"':''}>${labels[k]}</a>`).join('')}</nav>
     <div class="tools">${btn('settings',icon('settings',20),'round','模型设置')}<span class="divider"></span>
     <a class="mydocs ${page==='docs'?'on':''}" href="#docs">${icon('folder-closed',18)} 我的工作</a>${btn('menu',icon('menu',23),'round mobileMenu','导航菜单')}</div></div>`
-  $('#footer').innerHTML=`<div class="wrap line foot"><span>ActuarialLab <small>v7.0</small></span><div>${btn('about','数据与使用说明','plain')}${link('https://github.com/fhw0914/ActuarialPaperLab','GitHub')}</div></div>`
+  $('#footer').innerHTML=`<div class="wrap line foot"><span>ActuarialLab <small>v8.0</small></span><div>${btn('about','数据与使用说明','plain')}${link('https://github.com/fhw0914/ActuarialPaperLab','GitHub')}</div></div>`
   document.title=labels[page]+' · ActuarialLab 精算论文工作台'
 }
 function card(k,i){
@@ -329,6 +329,7 @@ function edit(){
     <div class="actions"><a class="btn sm" href="#review/from=${d.id}">模拟审稿</a>${btn('panel',icon('file-search',16)+' 四刊会审'+(d.panel?.length?' · '+d.panel.length+' 轮':''),'btn sm')}${d.study?btn('study',icon('microscope',16)+(d.dossier?' 前期查新':d.study.experiment?' 查新与模拟':' 创新性判断'),'btn sm'):''}${btn('snapshot',icon('save',16)+' 保存版本','btn sm')}${btn('versions',icon('history',16)+' 版本记录','btn sm')}${btn('export',icon('download',16)+' 导出','btn sm')}</div></div>
 
     ${useGPT()?`<div class="line writingInfo"><span>${d.study?.note?esc(d.study.note)+' · ':''}${d.demoUsage?btn('demoUsage','案例用量','textLink')+' · ':''}ChatGPT · ${d.refs.filter(doi=>studio.has(doi)).length} 篇全文证据。可逐条采纳，或设置连续评改。</span>${btn('rounds',icon('refresh-cw',16)+' 多轮评改','btn sm')}</div>`:''}
+    ${desk.forDoc(d)}
     <div class="columns"><section class="panel editor"><div class="line"><div class="tabs">${btn('editing','编辑','tab active')}${btn('preview','预览','tab')}</div>${btn('inspect',icon('file-search',16)+(d.report?' 再次评阅':' 评阅此稿'),'btn primary sm')}</div>
       <textarea id="body" aria-label="论文编辑器" spellcheck="false">${esc(d.body)}</textarea><div id="preview" class="prose" hidden></div>
     </section><aside class="panel report" id="report"></aside></div></div>`
@@ -393,7 +394,7 @@ function compare(i){
 
 function download(filename,content){
   const url=URL.createObjectURL(content instanceof Blob?content:new Blob([content],{type:'text/plain;charset=utf-8'}))
-  const a=document.createElement('a');a.href=url;a.download=filename.replace(/^(.{65}).*(\.[^.]+)$/u,'$1$2').replace(/[/\\:*?"<>|]/g,'-')
+  const a=document.createElement('a');a.href=url;a.download=downloadName(filename)
   a.click();setTimeout(()=>URL.revokeObjectURL(url),10000)
 }
 function settings(){

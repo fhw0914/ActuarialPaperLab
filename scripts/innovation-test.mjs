@@ -1,9 +1,10 @@
 // Synthetic journal records. No network, disk, account, or model required.
 import assert from 'node:assert/strict'
-import {createJob,runPipeline,continueToDraft} from '../pipeline.js'
+import {createJob,runPipeline,continueToDraft,priorObjection} from '../pipeline.js'
 import {scrutinize} from '../theorem.js'
 
 const topic='Under what conditions do reserving forecasts respond to a reporting lag?'
+
 const primary=['SAJ','NAAJ','ASTIN','IME'].map((journal,i)=>({
   journal,title:'Lagged reserve forecast '+i,authors:['Author '+i],
   doi:'10.1234/primary.'+i,date:'2020'
@@ -141,3 +142,19 @@ for(const design of [null,{scenario:'pricing'}]){
   }
 }
 console.log('V7 research: evidence tiers, four-journal priority, theory checkpoint, explicit drafting, optional numerical work and prior reports passed.')
+
+{
+  const old={id:'old',status:'hold',topic,assessment:{challenge:'Boundary fails',verdict:'hold'},critique:{reason:'Missing benchmark'}}
+  assert.equal(priorObjection({...old,status:'done'}),null)
+  const s=setup()
+  s.job.prior=priorObjection(old)
+  assert.deepEqual(s.job.prior,{id:'old',topic,challenge:'Missing benchmark\nBoundary fails'})
+  let checked=false
+  s.engine.scrutinize=(...args)=>{
+    assert.deepEqual(args[4],s.job.prior)
+    checked=true
+    return scrutinize(...args)
+  }
+  await s.run()
+  assert.ok(checked)
+}
