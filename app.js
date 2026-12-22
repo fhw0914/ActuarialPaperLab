@@ -1,3 +1,4 @@
+import {toLatex} from './latex.js'
 import {studio} from './studio.js'
 import {typeset} from './typeset.js'
 import icons from './icons.js'
@@ -32,7 +33,7 @@ function shell(){
     <nav id="nav">${Object.keys(labels).slice(0,6).map(k=>`<a href="#${k}" ${current===k?'aria-current="page"':''}>${labels[k]}</a>`).join('')}</nav>
     <div class="tools">${btn('settings',icon('settings',20),'round','模型设置')}<span class="divider"></span>
     <a class="mydocs ${page==='docs'?'on':''}" href="#docs">${icon('folder-closed',18)} 我的稿件</a>${btn('menu',icon('menu',23),'round mobileMenu','导航菜单')}</div></div>`
-  $('#footer').innerHTML=`<div class="wrap line foot"><span>ActuarialLab <small>v2.0</small></span><div>${btn('about','数据与使用说明','plain')}${link('https://github.com/fhw0914/ActuarialPaperLab','GitHub')}</div></div>`
+  $('#footer').innerHTML=`<div class="wrap line foot"><span>ActuarialLab <small>v3.0</small></span><div>${btn('about','数据与使用说明','plain')}${link('https://github.com/fhw0914/ActuarialPaperLab','GitHub')}</div></div>`
   document.title=labels[page]+' · ActuarialLab 精算论文工作台'
 }
 function card(k,i){
@@ -46,8 +47,8 @@ const art=surface()
 function home(){return `<section class="hero"><div class="wrap heroInner">
   <div class="pitch"><div class="eyebrow"><b></b> ACTUARIAL RESEARCH</div>
     <h1>精算论文工作台</h1>
-    <p>从精算四大刊出发，<br class="narrow">探索研究问题，撰写与评阅论文。</p>
-    <div class="actions"><a class="btn primary" href="#research">${icon('book-open',19)} 深度研究</a><a class="btn" href="#review">${icon('file-search',19)} 评阅论文</a></div>
+    <p>输入研究方向，精读四刊全文，<br class="narrow">撰写英文论文并逐轮评改。</p>
+    <div class="actions"><a class="btn primary" href="#research">${icon('book-open',19)} 自动研究</a><a class="btn" href="#review">${icon('file-search',19)} 评阅论文</a></div>
   </div>${art}</div></section>
   <div class="wrap homeContent"><section><div class="line sectionTitle"><div class="titleGroup"><h2>精算四大刊</h2><span>共 ${fmt(data.length)} 篇</span></div>
     <a href="#library" class="textLink">浏览全部 ${icon('arrow-right',17)}</a></div>
@@ -195,6 +196,7 @@ function docRefs(d){return d.refs.map(doi=>lookup.get(doi)).filter(Boolean)}
 async function task(mode,d,note=''){
   const params={mode,key,model,topic:d.topic,text:d.body,journal:d.journal,lang:d.lang,papers:docRefs(d),selected:d.report?.filter((_,i)=>d.selected.includes(i))||[]}
   if(useGPT()){
+    if(d.study?.read.some(r=>!studio.matches(r)))throw new Error('稿件的原始精读版本已被移除或替换，请核对文献后重新研究。')
     if(d.deep&&d.requiredRefs?.some((doi,i)=>params.papers.filter(p=>studio.has(p.doi))[i]?.doi!==doi)){
       throw new Error('稿件原有的精读来源已缺失或顺序变化。请重新精读对应论文，核对证据编号后再评改。')
     }
@@ -253,6 +255,8 @@ function markup(text){
   text=text.replace(/(\[S\d+, p\. \d+(?:, ¶\d+)?\])(?:[ \t]*\1)+/g,'$1')
   function point(label,source,page){
     const doi=read[Number(source)-1]
+    const entry=current.study?.read[Number(source)-1]
+    if(entry&&!studio.matches(entry))return label
     return doi&&studio.has(doi)?btn('refPage:'+page+':'+doi,label,'citation','核对文献第 '+page+' 页'):label
   }
   return text.split('\n').map(line=>{
@@ -267,7 +271,7 @@ function edit(){
   return `<div class="wrap inner edit"><div class="line"><a class="textLink" href="#docs">${icon('arrow-left',16)} 我的稿件</a>${modeNote()}</div>
     <textarea id="title" rows="1" aria-label="稿件名称" maxlength="160">${esc(d.title)}</textarea>
     <div class="line editBar"><div class="actions">${journalTag(d.journal)} <small id="autosave">当前浏览器 · 自动保存</small></div>
-    <div class="actions">${btn('snapshot',icon('save',16)+' 保存版本','btn sm')}${btn('versions',icon('history',16)+' 版本记录','btn sm')}${btn('export',icon('download',16)+' 导出','btn sm')}</div></div>
+    <div class="actions">${d.study?btn('study',icon('microscope',16)+' 创新性判断','btn sm'):''}${btn('snapshot',icon('save',16)+' 保存版本','btn sm')}${btn('versions',icon('history',16)+' 版本记录','btn sm')}${btn('export',icon('download',16)+' 导出','btn sm')}</div></div>
 
     ${useGPT()?`<div class="line writingInfo"><span>${d.demoUsage?btn('demoUsage','案例用量','textLink')+' · ':''}ChatGPT · ${d.refs.filter(doi=>studio.has(doi)).length} 篇全文证据。可逐条采纳，或设置连续评改。</span>${btn('rounds',icon('refresh-cw',16)+' 多轮评改','btn sm')}</div>`:''}
     <div class="columns"><section class="panel editor"><div class="line"><div class="tabs">${btn('editing','编辑','tab active')}${btn('preview','预览','tab')}</div>${btn('inspect',icon('file-search',16)+(d.report?' 再次评阅':' 评阅此稿'),'btn primary sm')}</div>
@@ -328,8 +332,8 @@ function compare(i){
 }
 
 function download(filename,content){
-  const url=URL.createObjectURL(new Blob([content],{type:'text/plain;charset=utf-8'}))
-  const a=document.createElement('a');a.href=url;a.download=filename.replace(/[/\\:*?"<>|]/g,'-')
+  const url=URL.createObjectURL(content instanceof Blob?content:new Blob([content],{type:'text/plain;charset=utf-8'}))
+  const a=document.createElement('a');a.href=url;a.download=filename.replace(/^(.{65}).*(\.[^.]+)$/u,'$1$2').replace(/[/\\:*?"<>|]/g,'-')
   a.click();setTimeout(()=>URL.revokeObjectURL(url),10000)
 }
 function settings(){
@@ -361,7 +365,7 @@ function render(){
   current=null
   main.innerHTML=({home,library,research:()=>studio.render(arg),ideas:discover,write:()=>setup(false),review:()=>setup(true),edit,docs:myDocs})[page]()
   results();suggestions();report();studio.refresh();fitTitle()
-  if(current?.example)togglePreview(true)
+  if(current?.example||current?.study)togglePreview(true)
   window.scrollTo(0,0)
 }
 modal.addEventListener('cancel',()=>controller?.abort())
@@ -429,7 +433,27 @@ document.addEventListener('submit',e=>{
   if(e.target.id==='exploreForm'&&$('#seed').value.trim())go('ideas',$('#seed').value.trim())
 })
 function exportOptions(){
-  pop('导出稿件',`<p>保留可编辑的 Markdown，或在浏览器的打印窗口选择“存储为 PDF”。</p><div class="actions">${btn('md',icon('download')+' Markdown','btn primary')}${btn('print',icon('printer')+' 打印 / PDF')}${current.report?btn('reportMD','评阅报告'):''}</div>`)
+  pop('导出稿件',`<p>LaTeX 源文件包含正文、公式与现有书目，可用 XeLaTeX 或 Tectonic 编译。${studio.local?'PDF 由本机离线排版，英文稿效果最佳。':'选择打印后可存储为 PDF。'}</p>
+    <div class="actions">${studio.local?btn('quickPDF',icon('download')+' 下载 PDF','btn primary'):''}
+      ${btn('quickTex',icon('file-text')+' LaTeX 源文件 (.tex)') }${btn('print',icon('printer')+' 打印 / PDF')}</div>
+    <p>请核对复杂公式。超出支持范围的数学命令会显示为原文。</p>
+    <div class="actions">${btn('md','Markdown') }${current.report?btn('reportMD','评阅报告'):''}${current.study?btn('studyMD','创新性判断'):''}</div>`)
+}
+async function exportManuscript(doc,pdf){
+  if(!doc?.body.trim())return toast('找不到可导出的正文。')
+  if(!pdf){
+    download(doc.title+'.tex',toLatex(doc.body))
+    if(modal.open)modal.close()
+    return
+  }
+  pop('导出 PDF','<p id="compiling">正在本机用 LaTeX 编译当前稿件…</p>')
+  try{
+    const blob=await studio.pdf(doc.body)
+    download(doc.title+'.pdf',blob)
+    if($('#compiling'))modal.close()
+  }catch(error){
+    if($('#compiling'))pop('导出 PDF',`<p>${esc(error.message)}</p><div class="actions">${btn('quickTex:'+doc.id,'下载 LaTeX 源文件')}${current?btn('print','打印 / PDF'):'<a class="btn" href="#edit/'+doc.id+'">打开稿件打印</a>'}</div>`)
+  }
 }
 async function handle(action,v){
   const d=current
@@ -440,7 +464,7 @@ async function handle(action,v){
     case 'settings':settings();break
     case 'switchGPT':localOnly=!localOnly;modal.close();refreshMode();break
     case 'demoUsage':{
-      const stage={read:'精读',propose:'选题',draft:'初稿',review:'评阅',revise:'修订'}
+      const stage={search:'检索',read:'精读',propose:'选题',draft:'初稿',review:'评阅',revise:'修订'}
       const u=d.demoUsage
       const total=k=>u.reduce((n,r)=>n+r.usage[k],0)
       pop('案例用量',`<p>以下用量来自本机首次运行此案例的 Codex 回执，未重复计入页面统计。</p>
@@ -476,7 +500,11 @@ async function handle(action,v){
       const [page,...doi]=v.split(':')
       studio.evidence(doi.join(':'),Number(page));break
     }
-    case 'evidence':studio.evidence(v);break
+    case 'evidence':{
+      const origin=d?.study?.read.find(row=>row.doi===v)
+      if(origin&&!studio.matches(origin))return toast('精读版本已变化，原始证据不可用。')
+      studio.evidence(v);break
+    }
     case 'connect':
       if(!($('#api').value.trim()||key)||!$('#model').value.trim()){const el=$('#api').value.trim()||key?$('#model'):$('#api');el.placeholder='此项不能为空';el.focus();break}
       key=$('#api').value.trim()||key;model=$('#model').value.trim();modal.close();refreshMode();toast('本页已启用 OpenRouter');break
@@ -556,7 +584,17 @@ async function handle(action,v){
       record(d,'恢复前');d.body=version.body;record(d,'恢复 V'+(+v+1));updateDoc(d);render();toast('已恢复，其他版本仍保留');break
     }
     case 'delete':pop('删除本地稿件？',`<p>将删除《${esc(docs.find(x=>x.id===v).title)}》及其版本和评阅记录。此操作无法撤销。</p><div class="actions">${btn('close','保留稿件')}${btn('confirmDelete:'+v,'确认删除','btn danger')}</div>`);break
-    case 'confirmDelete':docs=docs.filter(x=>x.id!==v);saveDocs();render();break
+    case 'confirmDelete':studio.clearStudy(v);docs=docs.filter(x=>x.id!==v);saveDocs();render();break
+    case 'study':pop('创新性判断',studio.study(d.study),true);break
+    case 'studyMD':{
+      const {assessment:a,read}=d.study
+      const out=['# '+a.title,a.verdict==='conditional'?'有条件的理论扩展，优先权待查':'有限证据下的候选理论扩展，优先权待查',a.comparison,a.gap,a.challenge,a.plan]
+      const first=d.study.firstAssessment
+      if(first)out.push('## 首次审查',first.title,first.comparison,first.gap,first.challenge,first.plan)
+      out.push('## 精读文献',...read.map(({doi},i)=>'S'+(i+1)+' · '+doi))
+      download(d.title+'-创新性判断.md',out.join('\n\n'));modal.close();break
+    }
+    case 'quickTex':case 'quickPDF':await exportManuscript(v?docs.find(x=>x.id===v):d,action==='quickPDF');break
     case 'export':exportOptions();break
     case 'md':download(d.title+'.md',d.body);modal.close();break
     case 'reportMD':download(d.title+'-评阅.md',reportText(d.report));modal.close();break
@@ -586,13 +624,23 @@ function newPaper(body,opts,issues,revision){
   if(revision){d.body=revision;record(d,'第 1 轮修订')}
   localOnly=false;updateDoc(d);go('edit',d.id)
 }
+function getDoc(id){
+  return get('docs',docs).find(x=>x.id===id)
+}
+function storeDoc(doc){
+  const latest=get('docs',docs)
+  const saved=structuredClone(doc)
+  docs=[saved,...latest.filter(x=>x.id!==doc.id)]
+  localOnly=false
+  if(!saveDocs())throw new Error('存储空间不足，已停止。请先导出稿件。')
+}
 async function init(){
   try{
     const res=await fetch('./data/papers.json')
     if(!res.ok)throw new Error()
     data=indexPapers(await res.json());lookup=new Map(data.map(p=>[p.doi,p]))
   }catch{main.innerHTML=empty('未能打开文库','请检查网络连接，并通过网站地址访问。',btn('reload','重新加载'));$('[data-do="reload"]').onclick=()=>location.reload();return}
-  await studio.init({data,lookup,icon,journalTag,toast,pop,newPaper,refresh:render})
+  await studio.init({data,lookup,icon,journalTag,toast,pop,newPaper,getDoc,storeDoc,openDoc:id=>{localOnly=false;go('edit',id)},refresh:render})
   window.addEventListener('hashchange',render);render()
 }
 init()

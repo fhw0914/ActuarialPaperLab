@@ -2,9 +2,50 @@
 
 [打开网站](https://fhw0914.github.io/ActuarialPaperLab/) · [四刊文库](https://fhw0914.github.io/ActuarialPaperLab/#library) · [选题探索](https://fhw0914.github.io/ActuarialPaperLab/#ideas) · [论文写作](https://fhw0914.github.io/ActuarialPaperLab/#write) · [论文评阅](https://fhw0914.github.io/ActuarialPaperLab/#review)
 
-## V2.0 深度研究
+## V3.0 自动研究
 
-[打开公开版](https://fhw0914.github.io/ActuarialPaperLab/#research) · [本机工作台](http://127.0.0.1:8773/#research) · [OpenAI 账号用量说明](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan)
+[打开本机研究页](http://127.0.0.1:8773/#research) · [在线入口](https://fhw0914.github.io/ActuarialPaperLab/#research) · [手动选文与上传](http://127.0.0.1:8773/#research/manual)
+
+在 Mac 上用 ChatGPT 登录 Codex，双击 `ActuarialLab.command`。写下一个研究方向，如“共同冲击对互助保险分散化效果的影响”，点 **开始自动研究**。运行期间保持当前页面和服务开启。GitHub Pages 上可以先输方向，再转到本机确认启动。仅打开链接不会调用账号。
+
+默认目标是 **3 篇全文、最多 2 轮评改**，可选 2–6 篇和 1–3 轮，期刊风格默认取第一篇精读来源。检索和全文精读都可能消耗账号额度。页面显示成功返回的调用次数和 token 合计，实际可用额度以 [Codex 账号页](https://chatgpt.com/codex/settings/usage) 为准。
+
+1. **检索与替补**　使用四刊题录快照、中英文同义词与一次模型筛选。优先选相关且有本机全文或公开 PDF 线索的文章，兼顾不同作者和期刊。最多再尝试 10 条替补。实际覆盖的期刊取决于方向与全文可得性。未读题录只作线索。
+2. **逐页精读**　按 DOI 和题名初筛版本，逐段处理可提取文字。摘录必须逐字匹配，每页都需有证据。单段校验失败最多重试一次，连续遇到不可用来源时会显示原因。成功的整篇精读可复用。全文少于两篇则停止。
+3. **对照研究**　先检验命题是否为已有结论的换元、特例或重复，再查边界、反例及至多 15 条未读题录。若首次判断有未决疑点且原文对照充分，自动独立复核一次，同时保存首次判断。给出具体且可检验的理论差异才进入写作。复核后获准写作的结果一律标为有条件的工作稿。仍有关键疑点时保留补查计划并停止。该过程不能确认全球首创或证明正确性。
+4. **英文写作**　先写基准模型、命题与证明，然后推演算例和局限，最后依据实际结果写摘要和引言，再按章节顺序合稿。文中编号和参考文献由证据及题录生成。点击预览中的页码可回查精读文本。模型可以提出假设性算例，未经实证的结果须由作者复核。
+5. **评阅与修订**　每轮从上一稿出发，逐处定位修改并检查章节、引用、证明与书目是否保留。没有可自动处理的意见时提前结束。点击“版本记录”对比初稿和各轮修订。中断后可在原浏览器继续最近一次任务，未核验完的文章或未完成的请求可能需要重新处理。新任务替换上一次进度，已保存的稿件和精读记录保留。不要在其他标签页同时修改运行中的课题。
+6. **下载**　完成后直接选 PDF 或 LaTeX，也可以在稿件编辑器中选“导出”。单文件 `.tex` 包含书目，无需单独的 `.bib`。使用 XeLaTeX 或 Tectonic 编译英文稿。常用公式、表格与特殊字符会自动处理，未支持的命令按文字显示。请核对公式、分页和脚注。
+
+### PDF 排版环境
+
+本机直接生成 PDF 需要 Node.js 22.12+ 和 Tectonic。服务会查找 PATH 及本机应用提供的运行环境。后端从 Markdown 重新生成排版文件，用独立临时目录和 `tectonic --untrusted -C` 离线编译。首次在新设备安装后，如缺少宏包缓存，可以先用空白、无个人内容的模板预热依赖。运行下列命令需要联网获取 TeX 资源。
+
+```sh
+workdir="$(mktemp -d)"
+node --input-type=module -e "import {toLatex} from './latex.js'; console.log(toLatex('# Test'))" > "$workdir/test.tex"
+tectonic --untrusted --outdir "$workdir" "$workdir/test.tex"
+```
+
+不具备编译环境时，可直接下载 LaTeX 或用浏览器打印并存储为 PDF。GitHub Pages 不连接本机账号，不在网站服务器编译稿件。
+
+### 复现检查
+
+下列检查不调用模型。离线编译检查另需本地 TeX 缓存。
+
+```sh
+node scripts/check.mjs
+node scripts/discovery-test.mjs
+node scripts/research-test.mjs
+node scripts/pipeline-test.mjs
+node scripts/latex-test.mjs --compile
+python3 scripts/check_lab.py
+```
+
+
+## V2.0 手动深度研究
+
+[打开公开版](https://fhw0914.github.io/ActuarialPaperLab/#research/manual) · [本机工作台](http://127.0.0.1:8773/#research/manual) · [OpenAI 账号用量说明](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan)
 
 **Mac 上启动**　使用 ChatGPT 登录本机 Codex，双击项目目录里的 `ActuarialLab.command`。如果是从 GitHub 下载的项目，也可在项目目录运行 `python3 scripts/lab.py --open`。保持服务运行，在需要时用 Ctrl+C 停止。需要 Python 3.9 或更新版本，已测试 Codex CLI 0.179.0。公开版提供文献检索和开放版本链接，本机版提供完整的研究流程。两者数据分别保存在各自的浏览器来源里。
 

@@ -1,3 +1,4 @@
+import {autopilot} from './autopilot.js'
 import {readPages} from './import.js'
 import {readPaper,propose,writePaper} from './research.js'
 import {search,fmt,doiLink,journals} from './library.js'
@@ -5,10 +6,10 @@ export const localURL='http://127.0.0.1:8773'
 const isMacLab=location.origin===localURL
 const usageURL='https://chatgpt.com/codex/settings/usage'
 const authHelp='https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan'
-let session='',ready=false,example=false,oa={},shelf=new Map(),papers=[],catalog,ui,db
+let session='',ready=false,example=false,caseReady=false,oa={},shelf=new Map(),papers=[],catalog,ui,db
 let query='',journal='',onlyOA=true,shown=7,chosen=[],seed='',proposals=[],paperSet=[],view='catalog',selection=''
 let stats={calls:0,inputs:0,outputs:0,cached:0,unknown:0}
-let active=null
+let active=null,flow
 const $=s=>document.querySelector(s)
 const txt=t=>String(t??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const b=(act,label,cls='btn sm')=>`<button type="button" data-lab="${txt(act)}" class="${cls}">${label}</button>`
@@ -56,7 +57,7 @@ async function connect(){
     const r=await fetch('/lab/status',{headers:{'X-Lab-Client':'studio'},cache:'no-store'})
     const status=await r.json()
     if(status.app!=='ActuarialLab')return
-    session=status.session;ready=status.ready;example=!!status.example
+    session=status.session;ready=status.ready;example=!!status.example;caseReady=!!status.case
   }catch{}
 }
 async function post(route,body,signal){
@@ -65,7 +66,7 @@ async function post(route,body,signal){
     const error=await res.json().catch(()=>({}))
     throw new Error(error.error||(res.status===403?'本机服务已重启，请刷新后继续。':'请求失败，请重试。'))
   }
-  return route==='pdf'?res.blob():res.json()
+  return ['pdf','typeset'].includes(route)?res.blob():res.json()
 }
 function stop(){
   if(active){
@@ -81,12 +82,12 @@ function use(usage){
   persist()
   document.querySelectorAll('.labCount').forEach(el=>el.textContent=count())
 }
-async function processTask(title,fn){
+async function processTask(title,fn,inline=false,meter=()=>{}){
   if(active)throw new Error('上次任务尚未结束。')
   if(!isMacLab||!session)throw new Error('请先启动本机工作台。')
-  const task={abort:new AbortController(),id:null}
+  const task={inline,abort:new AbortController(),id:null}
   active=task
-  ui.pop(title,`<div class="labRun"><span></span><p id="labProgress">正在开始…</p></div>
+  if(!inline)ui.pop(title,`<div class="labRun"><span></span><p id="labProgress">正在开始…</p></div>
     <p>已完成的步骤会保留。处理期间请保持此页开启。</p><div class="line"><small>累计 <span class="labCount">${count()}</span> tokens</small>${b('stop','停止任务')}</div>`)
   const check=()=>{if(task.abort.signal.aborted)throw new Error('已停止后续步骤。')}
   const ask=stage=>async prompt=>{
@@ -95,13 +96,13 @@ async function processTask(title,fn){
     task.id=crypto.randomUUID()
     const reply=await post('run',{prompt,stage,id:task.id},task.abort.signal)
     task.id=null
-    use(reply.usage)
+    use(reply.usage);meter(reply.usage)
     check();return reply.result
   }
   try{return await fn(ask,task.abort.signal,check)}
   finally{
     if(active===task)active=null
-    if($('#labProgress'))$('#modal').close()
+    if(!inline&&$('#labProgress'))$('#modal').close()
   }
 }
 function info(){
@@ -120,11 +121,13 @@ function badge(){
   return b('usage',`<i class="lamp ${ready?'lit':''}"></i>${stateText()}${isMacLab?' · <span class="labCount">'+count()+'</span> tokens':''}`,'labBadge')
 }
 function render(arg){
+  if(!arg||arg.startsWith('topic='))return flow.render(arg)
   if(arg&&catalog.has(arg)){
     query=arg;onlyOA=false;view='catalog';journal=''
     if(isMacLab&&!chosen.includes(arg)&&chosen.length<6){chosen.push(arg);persist()}
   }
   return `<div class="wrap inner studio"><div class="line pageHead"><div><h1>深度研究</h1><p>精读四刊全文，依据逐页证据提出问题，写成英文稿并逐轮修改。</p></div>${badge()}</div>
+  <div class="flowTabs"><a href="#research">自动研究</a><b>手动研究</b></div>
   ${!isMacLab?`<section class="localIntro"><div><h3>使用你的 ChatGPT 账号</h3>${localIntro(arg)}</div></section>`:!ready?`<div class="tip">未检测到 ChatGPT 登录。请在本机 Codex 登录后 ${b('check','重新检测','textLink')}。</div>`:''}
   <div class="labSteps">${['收集全文','逐页精读','理论选题','写作与评改'].map((s,i)=>`<span><b>0${i+1}</b> ${s}</span>`).join('')}</div>
   <div class="columns"><div class="panel researchList">
@@ -232,6 +235,8 @@ function openUpload(doi){
   file.dataset.doi=doi;file.value='';file.click()
 }
 async function execute(action,value){
+  if(active?.inline&&['read','fetch','check','erase','example','case','replace','draft','propose'].includes(action))
+    return ui.toast('请先停止当前研究，再更改全文或开始新任务。')
   switch(action){
     case 'usage':info();return
     case 'check':await connect();$('#modal').close();ui.refresh();return
@@ -269,7 +274,7 @@ async function execute(action,value){
           const paper=plainPaper(catalog.get(doi))
           const reading=await readPaper(paper,item.pages,ask('read'),(n,total)=>notify('论文 '+(i+1)+' / '+todo.length+' · 共 '+item.pages.length+' 页 · 已核对 '+n+' / '+total+' 段'))
           check()
-          await update(doi,{...item,reading})
+          await update(doi,{...item,reading:{...reading,key:crypto.randomUUID()}})
         }
       })
       refresh();ui.toast('已完成全文精读，可核对逐页证据。');return
@@ -289,6 +294,21 @@ async function execute(action,value){
       const opts={mode:'draft',topic:[seed,p.title,p.detail,p.plan].join('\n'),journal:selection||'IME',papers:paperSet.map(doi=>catalog.get(doi))}
       const body=await manuscript(opts)
       ui.newPaper(body,opts);return
+    }
+    case 'case':{
+      const {doc,articles}=await post('case',{})
+      if(!ui.getDoc(doc.id)){
+        for(const [i,item] of articles.entries()){
+          const from=shelf.get(item.doi)
+          if(from&&(item.pages.length!==from.pages.length||item.pages.some((p,k)=>p!==from.pages[k])))
+            throw new Error('本机保存的 PDF 版次与案例有差异，已保留现有笔记。')
+          if(!from?.reading)await update(item.doi,item)
+          else doc.study.read[i].key=from.reading.key
+        }
+        ui.storeDoc(doc)
+      }
+      ui.openDoc(doc.id)
+      return
     }
     case 'example':{
       const info=await post('example',{})
@@ -324,11 +344,15 @@ export async function manuscript({mode,topic,journal,papers,text,selected},note=
 }
 export const studio={
   get online(){return ready},
+  study:x=>flow.study(x),
+  clearStudy:id=>flow.forget(id),
+  pdf:body=>post('typeset',{body}),
   get local(){return isMacLab},
   get busy(){return !!active},
   get activeId(){return active?.id},
   interrupt:stop,badge,render,refresh,info,problem,manuscript,
   has:doi=>!!shelf.get(doi)?.reading,
+  matches:ref=>!!shelf.get(ref.doi)?.reading&&ref.key===shelf.get(ref.doi).reading.key,
   oa:doi=>oa[doi],
   get sourceCount(){return Object.keys(oa).length},
   evidence:showEvidence,
@@ -345,6 +369,8 @@ export const studio={
       chosen=(state.chosen||[]).filter(d=>catalog.has(d));stats=state.stats||stats;seed=state.seed||''
       proposals=state.proposals||[];paperSet=state.paperSet||[];selection=state.selection||''
     }catch{}
+    flow=autopilot({...ui,papers,oa,shelf,localURL,local:isMacLab,ready:()=>ready,
+      badge,info,example,caseReady,stop,update,retrieve,busy:()=>!!active,process:processTask})
     document.addEventListener('click',e=>{
       const target=e.target.closest('[data-lab]')
       if(!target)return
@@ -372,8 +398,8 @@ export const studio={
         }catch(error){problem(error)}
       }
     })
-    $('#modal').addEventListener('cancel',()=>stop())
-    $('#modal').addEventListener('close',()=>{if(active&&!$('#modal').open)stop()})
+    $('#modal').addEventListener('cancel',()=>{if(!active?.inline)stop()})
+    $('#modal').addEventListener('close',()=>{if(active&&!active.inline&&!$('#modal').open)stop()})
     window.addEventListener('pagehide',stop)
   }
 }

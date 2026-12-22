@@ -39,3 +39,48 @@ for source in index.values():
 assert not any(path.startswith('.') or path.startswith('scripts/') for path in lab.ASSETS)
 assert all((lab.ROOT/path).is_file() for path in lab.ASSETS)
 print('Local usage accounting, login gate, public link index and static allowlist passed.')
+
+# Real local HTTP handler, synthetic responses. Never invoke an account or fetch a PDF.
+from http.client import HTTPConnection
+from threading import Thread
+import export_pdf
+
+assert {'search','read','propose','draft','review','revise'}.issubset(lab.STAGES)
+for bad in ['',None,{},'x'*300001]:
+    try:
+        export_pdf.generate(bad)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('Accepted invalid manuscript')
+server=lab.ThreadingHTTPServer(('127.0.0.1',0),lab.Lab)
+worker=Thread(target=server.serve_forever,daemon=True)
+worker.start()
+def request(method,path,body=None,**extra):
+    client=HTTPConnection(*server.server_address,timeout=3)
+    headers={'Host':lab.ORIGIN.split('//')[1],'Origin':lab.ORIGIN,'Content-Type':'application/json',
+             'X-Lab-Session':lab.TOKEN,'X-Lab-Client':'studio',**extra}
+    client.request(method,path,json.dumps(body).encode() if body else None,headers)
+    result=client.getresponse()
+    data=result.read()
+    client.close()
+    return result.status,data
+try:
+    with patch('lab.connected',return_value=True):
+        assert json.loads(request('GET','/lab/status')[1])['version']==3
+        for name in lab.ASSETS:
+            assert request('GET','/'+name)[0]==200
+        for path in ['/.local/example.json','/.env','/../scripts/lab.py','/scripts/export_pdf.py']:
+            assert request('GET',path)[0]==404
+    with patch('export_pdf.generate',return_value=b'%PDF-test') as make:
+        for headers in [{'X-Lab-Session':'bad'},{'Origin':'https://example.org'},
+                        {'Host':'localhost'},{'Sec-Fetch-Site':'cross-site'}]:
+            assert request('POST','/lab/typeset',{'body':'test'},**headers)[0]==403
+        make.assert_not_called()
+        assert request('POST','/lab/typeset',{'body':'# Paper','tex':'ignored'})==(200,b'%PDF-test')
+        make.assert_called_once_with('# Paper')
+finally:
+    server.shutdown()
+    server.server_close()
+    worker.join()
+print('V3 HTTP session, private storage boundaries and PDF export contract passed.')

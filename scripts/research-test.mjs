@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {readPaper, propose, writePaper} from '../research.js'
+import {readPaper, propose, writePaper, assess, manuscript} from '../research.js'
 
 // Every response is synthetic. No model, network, filesystem or user data.
 const paper = {title:'Synthetic contract', doi:'10.1234/mock', authors:['A. Example'], date:'2020', journal:'IME'}
@@ -110,4 +110,133 @@ const modified = await writePaper({mode:'revise',text:long,selected:longReview},
   return answer({edits:text.includes('Tail only.') ? [{before:'Tail only.',after:'Final sentence.'}] : []})
 })
 assert.equal(modified,long.replace('Tail only.','Final sentence.'))
+
+// V3. Retry a malformed response once. Never retry connection or identity errors.
+let tries = 0
+const good = answer({summary:'测试', evidence:[example]})
+for (const wrong of ['invalid',answer({summary:'测试',evidence:[{...example,quote:'made up'}]})]) {
+  tries = 0
+  await readPaper(paper,['first fragment'],async () => ++tries === 1 ? wrong : good,undefined,{retries:1})
+  assert.equal(tries,2)
+}
+tries = 0
+await assert.rejects(readPaper(paper,['first fragment'],async () => {
+  tries++
+  throw new Error('cancelled')
+},undefined,{retries:1}), /cancelled/)
+assert.equal(tries,1)
+tries = 0
+await assert.rejects(readPaper(paper,['first fragment'],async () => {
+  tries++
+  return answer({mismatch:true})
+},undefined,{retries:1}), /题录/)
+assert.equal(tries,1)
+tries = 0
+await assert.rejects(readPaper(paper,['first fragment'],async () => {
+  tries++
+  return 'broken'
+},undefined,{retries:20}), /JSON/)
+assert.equal(tries,2)
+
+const paper2 = {...paper,doi:'10.1234/second',title:'Second example'}
+const reading2 = await readPaper(paper2,['Second example with cap.'],async () =>
+  answer({summary:'第二篇',evidence:[{page:1,quote:'example with cap',note:'第二个假设',kind:'假设'}]}))
+const two = [...sources,{paper:paper2,reading:reading2}]
+const screening = {
+  verdict:'advance',title:'限额对赔付的影响',comparison:'第一篇 [S1:E1] 与第二篇 [S2:E1]。',
+  gap:'在指定假设下考察赔付层宽度。',challenge:'只比较受限的分布。',plan:'先证明凸性，再检查原子。'
+}
+const leads = Array.from({length:18},(_,i) => ({...paper,title:'Candidate '+i,doi:'10.1234/other'+i,abstract:'never use this'}))
+const topic = 'Coverage limits'
+const noModel = () => assert.fail('unexpected model call')
+assert.equal((await assess(topic,sources,[],noModel)).verdict,'hold')
+assert.equal((await assess(topic,[...sources,...sources],[],noModel)).verdict,'hold')
+for (const fields of [{comparison:'无定位。'},{verdict:'hold'},{blocker:'已有相同命题'},{comparison:'误引 [S1:E1] [S2:E2]'},{gap:'以 [N1] 为证据。'}]) {
+  const r = await assess(topic,two,leads,async () => answer({...screening,...fields}))
+  assert.equal(r.verdict,'hold')
+}
+const assessment = await assess(topic,two,leads,async prompt => {
+  const data = input(prompt)
+  assert.equal(data.nearby.length,15)
+  assert.ok(!JSON.stringify(data.nearby).includes('never use this'))
+  return answer({...screening,challenge:'需核查 [N1]。',blocker:'none'})
+})
+assert.equal(assessment.verdict,'advance')
+assert.ok(assessment.comparison.includes('[S2, p. 1, ¶1]'))
+assert.ok(assessment.challenge.includes('Candidate 0'))
+// Only a substantive, cited first analysis may receive one independent recheck.
+const adverse=await assess(topic,two,leads,async()=>answer({...screening,verdict:'hold',blocker:'尚有等价疑点'}))
+assert.equal(adverse.recheck,true)
+const conditional=await assess(topic,two,leads,async prompt=>{
+  assert.equal(input(prompt).prior.verdict,'hold')
+  return answer({...screening,verdict:'conditional',blocker:'none'})
+},adverse)
+assert.equal(conditional.verdict,'conditional')
+for(const fields of [{verdict:'advance',blocker:'none'},{verdict:'conditional',blocker:'疑似重复'},{verdict:'hold',blocker:'已有同一结果'}]){
+  const rechecked=await assess(topic,two,leads,async()=>answer({...screening,...fields}),adverse)
+  assert.equal(rechecked.verdict,'hold')
+  assert.ok(!rechecked.recheck)
+}
+const config = {topic,sources:two,assessment,journal:'ASTIN'}
+await assert.rejects(manuscript({...config,assessment:{verdict:'hold'}},noModel),/停止/)
+await assert.rejects(manuscript(config,async () => 'Partial'),/章节/)
+
+// Deliberately synthetic prose tests the assembly and preservation contracts.
+const filler = 'A loss above the policy limit contributes no additional indemnity. '
+const sections = {
+  core:'## 2. Model and benchmark\n\nA unit contract [S1:E1].\n\n'+filler.repeat(22)+
+    '\n\n## 3. Main result and proof\n\nProposition 1. The capped loss is bounded.\n\n$$Y=\\min(X,d)$$\n\nProof. Take a minimum.\n\n'+filler.repeat(21),
+  application:'## 4. Worked comparison\n\n'+filler.repeat(13)+
+    '\n\n## 5. Robustness and limitations\n\n'+filler.repeat(13)+'\n\n## 6. Conclusion\n\nUse the contractual limit.',
+  opening:'# A contract limit\n\n## Abstract\n\n'+filler.repeat(8)+
+    '\n\nKeywords. insurance, claims, limit, risk\n\n## 1. Introduction\n\nOne [S1:E1]. Two [S2:E1].\n\n'+filler.repeat(9)
+}
+const stages = [], status = []
+const article = await manuscript(config,async prompt => {
+  const data = input(prompt)
+  stages.push(data.stage)
+  if (data.stage !== 'core') assert.ok(data.core.includes('Proof.'))
+  if (data.stage === 'opening') assert.ok(data.application.includes('Conclusion'))
+  return sections[data.stage]
+},message => status.push(message))
+assert.deepEqual(stages,['core','application','opening'])
+assert.equal(status.length,3)
+assert.ok(article.startsWith('# A contract limit'))
+assert.ok(article.includes('## References'))
+assert.ok(article.includes(paper.doi) && article.includes(paper2.doi))
+assert.equal((article.match(/## References/g)||[]).length,1)
+assert.ok(!article.includes('[S2:E1]'))
+const partial={}
+await assert.rejects(manuscript({...config,sections:partial},async prompt=>{
+  if(input(prompt).stage!=='core')throw new Error('pause')
+  return sections.core
+}),/pause/)
+assert.equal(partial.core,sections.core.trim())
+const restored=await manuscript({...config,sections:partial},async prompt=>{
+  assert.notEqual(input(prompt).stage,'core')
+  return sections[input(prompt).stage]
+})
+assert.equal(restored,article)
+const reviseConfig = {mode:'revise',text:article,sources:two,selected:[{...issue,quote:'A unit contract'}]}
+const safe = await writePaper(reviseConfig,async () => answer({edits:[{before:'A unit contract',after:'A capped contract'}]}))
+assert.equal(safe,article.replace('A unit contract','A capped contract'))
+await assert.rejects(writePaper(reviseConfig,async () => answer({edits:[{before:'Proof. Take a minimum.',after:'Undemonstrated.'}]})),/证明/)
+await assert.rejects(writePaper(reviseConfig,async () => answer({edits:[{before:'## 2. Model and benchmark',after:'Removed'}]})),/章节/)
+await assert.rejects(writePaper(reviseConfig,async () => answer({edits:[{before:paper2.title,after:'Other title'}]})),/书目/)
+
+// A typical 30k-character manuscript stays in one review or revision request.
+const mid = article.replace('A unit contract',filler.repeat(340)+'A unit contract')
+assert.ok(mid.length >= 25000 && mid.length <= 32000)
+for (const mode of ['review','revise']) {
+  let count = 0
+  await writePaper({...reviseConfig,mode,text:mid},async prompt => {
+    assert.ok(prompt.length <= 60000)
+    const obj = JSON.parse(prompt.split('\nINPUT_JSON\n')[1])
+    assert.equal(obj.text,mid)
+    assert.equal(obj.partCount,1)
+    count++
+    return answer(mode === 'review' ? {issues:[]} : {edits:[{before:'A unit contract',after:'A second contract'}]})
+  })
+  assert.equal(count,1)
+}
 console.log('Research checks passed. All model calls were mocked.')

@@ -1,0 +1,177 @@
+// One user action starts the whole workflow. Checkpoints contain DOI identifiers,
+// never copies of PDFs. A manuscript lives in the normal, versioned document store.
+import {discover} from './discovery.js'
+import {assess, manuscript, writePaper, readPaper} from './research.js'
+
+export const phases=['四刊检索','全文精读','创新性判断','英文写作','逐轮评改','导出稿件']
+export function createJob(topic,limit=3,rounds=2,journal=''){
+  topic=topic.trim()
+  if(!topic||topic.length>600)throw new Error('请输入研究方向，最多 600 字。')
+  if(![2,3,4,5,6].includes(limit)||![1,2,3].includes(rounds)||!['','ASTIN','IME','NAAJ','SAJ'].includes(journal))
+    throw new Error('请检查研究设置。')
+  return {id:crypto.randomUUID(),topic,limit,rounds,journal,when:Date.now(),step:0,status:'running',
+    terms:[],matches:[],candidates:[],read:[],skipped:[],calls:0,tokens:0,completed:0}
+}
+const defaults={discover,assess,manuscript,writePaper,readPaper}
+const titleOf=body=>body.split('\n')[0].replace(/^#+\s*/,'').slice(0,140)
+const metadata=({title,journal,authors,date,doi})=>({title,journal,authors,date,doi})
+const asSource=(item,p)=>({reading:item.reading,paper:{...metadata(p),version:item.origin}})
+function validSource(item,p){
+  const r=item?.reading
+  return r?.doi===p.doi&&r.pageCount===item.pages.length&&r.evidence?.length>0&&
+    new Set(r.evidence.map(e=>e.page)).size===r.pageCount&&
+    r.evidence.every(e=>Number.isInteger(e.page)&&e.page>=1&&e.page<=r.pageCount&&
+      typeof e.quote==='string'&&e.quote.trim()&&Number.isInteger(e.start)&&e.start>=0&&
+      Number.isInteger(e.end)&&e.end>e.start&&e.end<=item.pages[e.page-1].length&&
+      item.pages[e.page-1].slice(e.start,e.end)===e.quote)
+}
+export async function runPipeline(job,io,engine=defaults){
+  const {papers,oa,shelf,ask,check,save}=io
+  const index=new Map(papers.map(p=>[p.doi,p]))
+  const step=(n,message)=>{
+    check();job.step=n;job.message=message;save(job)
+  }
+  const hold=reason=>{job.status='hold';step(job.step,reason);return job}
+  const call=stage=>async prompt=>{
+    check()
+    const result=await ask(stage)(prompt)
+    check()
+    return result
+  }
+  if(['done','hold'].includes(job.status))return job
+  job.status='running'
+  const {topic,limit,rounds}=job
+  const unchanged=()=>{
+    check()
+    if(job.docId&&(!job.doc||job.doc.time!==job.savedAt||job.doc.body!==job.doc.versions.at(-1)?.body))
+    throw new Error('稿件已修改或删除，自动续跑已停止。请在编辑器用当前版本继续评改。')
+  }
+  unchanged()
+  if(!job.searched){
+    step(0,'扩展中英文术语，按相关性筛选四刊论文…')
+    const result=await engine.discover(topic,papers,oa,async prompt=>{
+      const raw=await call('search')(prompt)
+      try{return JSON.parse(raw.trim().replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,''))}
+      catch{throw new Error('检索结果格式不完整，请继续上次任务。')}
+    },[...shelf.keys()])
+    const ids=rows=>[...new Set(rows.map(p=>p.doi).filter(doi=>index.has(doi)))]
+    job.terms=result.terms
+    job.matches=ids(result.matches)
+    job.candidates=ids(result.candidates).slice(0,limit+10)
+    job.searched=true
+    step(0,'已筛选 '+job.matches.length+' 条相关题录。')
+  }
+  if(job.candidates.length<2)return hold('可供精读的相关论文少于两篇。请扩大方向，或在手动研究中补充已获授权的 PDF 后重新检索。')
+  const verified=()=>job.read.map(({doi,key})=>{
+    const p=index.get(doi),item=shelf.get(doi)
+    if(!p||!validSource(item,p)||key!==item.reading.key)
+      throw new Error('精读文件或证据已变化，为避免引用错位，请重新开始研究。')
+    return asSource(item,p)
+  })
+  verified()
+  if(!job.assessment){
+    for(const doi of job.candidates){
+      if(job.read.length>=limit)break
+      if(job.read.some(r=>r.doi===doi)||job.skipped.some(s=>s.doi===doi))continue
+      const p=index.get(doi)
+      const update=text=>step(1,'第 '+(job.read.length+1)+' / '+limit+' 篇 · '+text+' · '+p.title)
+      if(!shelf.has(doi)){
+        update('获取公开 PDF')
+        try{await io.retrieve(doi)}
+        catch(e){
+          check()
+          if(/服务|登录|解析器|账号/.test(e.message))throw e
+          job.skipped.push({doi,reason:e.message})
+          continue
+        }
+      }
+      check()
+      const item=shelf.get(doi)
+      if(!validSource(item,p)){
+        let failedCall=false
+        try{
+          const reading=await engine.readPaper(metadata(p),item.pages,async prompt=>{
+            try{return await call('read')(prompt)}catch(e){failedCall=true;throw e}
+          },(n,total)=>update(item.pages.length+' 页，已核验 '+n+' / '+total+' 段'),{retries:1})
+          check()
+          if(!validSource({...item,reading},p))throw new Error('证据未覆盖每一页')
+          await io.update(doi,{...item,reading:{...reading,key:crypto.randomUUID()}})
+        }catch(e){
+          check()
+          if(failedCall)throw e
+          job.skipped.push({doi,reason:e.message,verification:true})
+          if(job.skipped.filter(s=>s.verification).length>=3)break
+          continue
+        }
+      }
+      const {reading,origin}=shelf.get(doi)
+      job.read.push({doi,key:reading.key,origin,pages:reading.pageCount,count:reading.evidence.length})
+      step(1,'已核对 '+job.read.length+' 篇全文。')
+    }
+    if(job.read.length<2)return hold('核对通过的全文少于两篇，本次不判断创新性。请查看未读原因，补充 PDF 或调整方向后重试。')
+    step(2,'对照各文的模型、命题与假设，尝试用已有结论或反例推翻候选创新点…')
+    const nearby=job.matches.filter(d=>!job.read.some(r=>r.doi===d)).slice(0,15).map(d=>metadata(index.get(d)))
+    job.assessment=await engine.assess(topic,verified(),nearby,call('propose'))
+    check()
+  }
+  if(job.assessment.verdict==='hold'&&job.assessment.recheck){
+    step(2,'复核最强反例与相近命题，判断能否给出范围更明确的理论结果…')
+    const nearby=job.matches.filter(d=>!job.read.some(r=>r.doi===d)).slice(0,15).map(d=>metadata(index.get(d)))
+    const retry=await engine.assess(topic,verified(),nearby,call('propose'),job.assessment)
+    check()
+    job.firstAssessment=job.assessment
+    job.assessment=retry
+  }
+  if(!['advance','conditional'].includes(job.assessment.verdict))return hold('现有证据未通过创新性审查，已保留逐篇比较和进一步核查建议。')
+  const sources=verified()
+  const journal=job.journal||sources[0].paper.journal
+  const params={topic,journal,sources,assessment:job.assessment}
+  if(!job.doc){
+    step(3,'组织英文论文与数学论证…')
+    job.sections??={}
+    const body=await engine.manuscript({...params,sections:job.sections},call('draft'),line=>step(3,line))
+    check()
+    const refs=job.read.map(r=>r.doi)
+    delete job.sections
+    job.docId=job.id
+    job.doc={id:job.id,time:Date.now(),body,title:titleOf(body),journal,lang:'en',topic,
+      versions:[{time:Date.now(),body,label:'英文初稿'}],selected:[],round:0,deep:true,refs,requiredRefs:[...refs],
+      study:{assessment:job.assessment,firstAssessment:job.firstAssessment,terms:job.terms,read:job.read,nearby:job.matches.filter(d=>!refs.includes(d)).slice(0,15)}}
+    job.savedAt=job.doc.time
+    save(job,true)
+  }
+  const d=job.doc
+  const checkpoint=()=>{
+    d.time=Date.now()
+    job.savedAt=d.time
+    save(job,true)
+  }
+  while(job.completed<rounds){
+    const n=job.completed+1
+    const prefix='第 '+n+' / '+rounds+' 轮 · '
+    const focus=n===1?'Check the proof and contribution against the closest results. Seek counterexamples.':
+      'Independently check the latest revision. Recheck the mathematics, claims, citations, notation, and consistency across sections.'
+    const context={...params,text:d.body,topic:topic+'\n'+job.assessment.title+'\n'+focus}
+    if(!job.pending){
+      step(4,prefix+'以最新稿件为准，审查论证、引用与行文…')
+      const issues=await engine.writePaper({...context,mode:'review'},call('review'))
+      unchanged()
+      d.report=issues;d.round=n;d.selected=[];d.inspected=d.versions.length-1;d.reportMode='ChatGPT 评阅'
+      Object.assign(d.versions.at(-1),{report:issues,round:n,mode:d.reportMode})
+      job.pending=true
+      checkpoint()
+    }
+    const valid=d.report.filter(item=>!item.unverified)
+    if(!valid.length){job.pending=false;break}
+    step(4,prefix+'核对 '+valid.length+' 条意见，修订全文…')
+    const body=await engine.writePaper({...context,mode:'revise',selected:valid},call('revise'))
+    unchanged()
+    if(body===d.body||body.length<d.body.length*.65)throw new Error('修订稿未变化或篇幅大幅缩减，已保留原稿及本轮评阅。')
+    d.versions.push({body,time:Date.now(),label:'第 '+n+' 轮修订'})
+    d.body=body;d.title=titleOf(body);job.completed=n;job.pending=false
+    checkpoint()
+  }
+  job.status='done'
+  step(5,'已完成 '+d.round+' 轮评阅、'+job.completed+' 轮修订。'+(job.completed<rounds?'本轮没有可自动采纳的新意见，提前结束。':'')+'请核查证明与引用后再使用。')
+  return job
+}

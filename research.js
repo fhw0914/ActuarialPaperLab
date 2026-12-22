@@ -41,9 +41,9 @@ function decode(value) {
   throw new Error('未收到完整的 JSON 结果，请重试。')
 }
 
-async function request(ask, instructions, input) {
+async function request(ask, instructions, input, limit = LIMIT) {
   const prompt = instructions + separator + JSON.stringify(input)
-  if (prompt.length > LIMIT) throw new Error('单次请求超过 35,000 字符。请缩短研究说明或减少同时选取的来源。')
+  if (prompt.length > limit) throw new Error('单次请求超过 ' + limit.toLocaleString('en-US') + ' 字符。请缩短研究说明或减少同时选取的来源。')
   return ask(prompt)
 }
 
@@ -126,8 +126,10 @@ function readingBatches(paper, pages) {
   return batches
 }
 
+class IdentityMismatch extends Error {}
+
 function verifyBatch(result, batch, pages) {
-  if (String(result.mismatch).toLowerCase() === 'true') throw new Error('提取的文献与所选题录不符，请核对题名、作者和 DOI。')
+  if (String(result.mismatch).toLowerCase() === 'true') throw new IdentityMismatch('提取的文献与所选题录不符，请核对题名、作者和 DOI。')
   const summary = requireText(result.summary, '分段阅读摘要')
   if (!Array.isArray(result.evidence)) throw new Error('模型没有返回逐页证据，无法完成核查。')
   const covered = new Set()
@@ -152,15 +154,26 @@ function verifyBatch(result, batch, pages) {
   return {summary, evidence}
 }
 
-export async function readPaper(paper, pages, ask, progress = () => {}) {
+export async function readPaper(paper, pages, ask, progress = () => {}, opts = {}) {
   const meta = paperMeta(paper)
   const batches = readingBatches(meta, pages)
   const evidence = [], summaries = []
   progress(0, batches.length)
   // Serial calls keep local Codex usage predictable and stop on first failure.
   for (const [i, batch] of batches.entries()) {
-    const raw = await request(ask, readingTask, {paper:meta, pages:batch})
-    const part = verifyBatch(decode(raw), batch, pages)
+    let part
+    const input = {paper:meta, pages:batch}
+    for (let attempt = 0; ; attempt++) {
+      // Transport and cancellation errors bypass the validation retry.
+      const instructions = attempt ? readingTask.replace('8–18 words, at most 160', '5–10 words, at most 90') : readingTask
+      const raw = await request(ask, instructions, input)
+      try {
+        part = verifyBatch(decode(raw), batch, pages)
+        break
+      } catch (error) {
+        if (attempt || !(opts.retries >= 1) || error instanceof IdentityMismatch) throw error
+      }
+    }
     const first = batch[0].page, last = batch.at(-1).page
     const label = first === last ? first : first + '–' + last
     summaries.push(batches.length === 1 ? part.summary : '第 ' + label + ' 页 · ' + part.summary)
@@ -193,7 +206,7 @@ const directions = {
 
 // All sources must be represented. Pass every excerpt when possible. If the
 // context is tight, round-robin between papers, keeping whole items with IDs.
-function evidencePack(sources, budget) {
+function evidencePack(sources, budget, priorityIds = new Set()) {
   const all = sources.map(({paper,reading}, i) => {
     const meta = paperMeta(paper)
     if (reading?.doi && meta.doi && reading.doi.toLowerCase() !== meta.doi.toLowerCase()) {
@@ -214,7 +227,8 @@ function evidencePack(sources, budget) {
   let room = budget - JSON.stringify(result).length
   const queues = all.map(({evidence}) => {
     // Prioritise substantive evidence over front matter and references.
-    const priority = item => /假设|命题|定理|证明|结果|局限|assump|result|proof|limit|theorem/i.test(item.kind) ? 0 :
+    const priority = item => priorityIds.has(item.id) ? -1 :
+      /假设|命题|定理|证明|结果|局限|assump|result|proof|limit|theorem/i.test(item.kind) ? 0 :
       /文献|其他|reference/i.test(item.kind) ? 2 : 1
     return [...evidence].sort((a,b) => priority(a)-priority(b))
   })
@@ -228,14 +242,16 @@ function evidencePack(sources, budget) {
       }
     }
   }
-  if (room < 0 || result.some(r => r.totalEvidence && !r.evidence.length)) {
+  const sent = new Set(result.flatMap(s => s.evidence.map(e => e.id)))
+  if (room < 0 || result.some(r => r.totalEvidence && !r.evidence.length) ||
+      [...priorityIds].some(id => !sent.has(id))) {
     throw new Error('无法在同一次请求中保留各篇的证据，请减少所选文献或缩短说明。')
   }
   return result
 }
 
-function contextBudget(task, input) {
-  return LIMIT - task.length - separator.length - JSON.stringify({...input, sources:[]}).length + 2
+function contextBudget(task, input, limit = LIMIT) {
+  return limit - task.length - separator.length - JSON.stringify({...input, sources:[]}).length + 2
 }
 
 const locate = /\[(S\d+:E\d+)\]/g
@@ -339,11 +355,14 @@ and cross-references after each change. Narrow an unsupported claim instead of f
 Return the complete revised text, never just the changed passages or an explanation of edits.`
 
 const patchTask = researchRules + `
-This is one fragment of a long manuscript. Apply only selected review items that clearly concern this fragment.
+If partCount is 1, this is the entire manuscript. Otherwise this is one fragment of a long manuscript.
+Apply only selected review items that clearly concern this text. Prefer the smallest sufficient changes.
 Preserve unchanged material, citations, numbering, cross-references, adverse results and caveats. Use direct
 academic English. Return ONLY JSON {"edits":[{"before":"literal contiguous text","after":"replacement"}]}.
 Use unique, non-overlapping exact before spans from text, preserving whitespace. Never replace the entire
-fragment. Do not add a bibliography. If no justified local change can be made return {"edits":[]}.`
+text. Preserve all headings, proof details and the bibliography. Do not touch existing references.
+Escape mathematical backslashes, double quotes and newlines in JSON. If no justified local change can be
+made return {"edits":[]}.`
 
 function issuesFrom(raw, manuscript, sources) {
   const obj = decode(raw)
@@ -356,7 +375,7 @@ function issuesFrom(raw, manuscript, sources) {
     return {
       title:align(requireText(item?.title,'评阅标题'),sources,manuscript),
       detail:quote && !exact ? '模型所引片段未能逐字定位，请先核查该意见。' + detail : detail,
-      quote:exact ? quote : '', found:false
+      quote:exact ? quote : '', found:false, ...(quote&&!exact?{unverified:true}:{})
     }
   })
 }
@@ -416,7 +435,7 @@ function finishManuscript(result, original, pack, used) {
   for (const {id,paper} of pack) {
     if (!used.has(id)) continue
     const {authors,date,journal,title,doi} = paper
-    if (doi && prior.has(doi.toLowerCase())) continue
+    if ((doi && prior.has(doi.toLowerCase())) || original.includes('[' + id + '] ')) continue
     const year = String(date).slice(0,4)
     const venue = directions[journal]?.split('. ')[0] || journal
     const versionNote=paper.version?.includes('预印本')?'Preprint consulted, pagination refers to the preprint':paper.version?.includes('仓储稿')?'Repository copy consulted, version to verify':''
@@ -446,17 +465,22 @@ export async function writePaper({mode,topic = '',journal = 'IME',sources = [],t
   // Reserve enough space for the longer of the revision prompts, and the
   // largest possible part indices. A complete short manuscript takes one call.
   const worst = mode === 'revise' && patchTask.length > task.length ? patchTask : task
-  const room = contextBudget(worst,{...input, text:'', part:999999, partCount:999999})
+  // Keep typical research manuscripts together, especially proofs that
+  // refer to assumptions in earlier sections. Very large inputs still chunk.
+  const limit = mode !== 'draft' && text.length >= 15000 && text.length <= 35000 ? 60000 : LIMIT
+  const room = contextBudget(worst,{...input, text:'', part:999999, partCount:999999},limit)
   const notesRoom = Math.min(room-1200,Math.max(8500,room-JSON.stringify(text).length))
   const pack = evidencePack(sources,notesRoom)
   const parts = split(text,room-JSON.stringify(pack).length)
   if (!parts.length) parts.push({start:0,text:''})
   if (parts.length > 1 && mode === 'draft') throw new Error('起草说明过长，请精简说明或使用整稿评阅。')
-  const patch = mode === 'revise' && parts.length > 1
+  const protectedArticle = mode === 'revise' && numberedHeadings(text).join(',') === '1,2,3,4,5,6' &&
+    /^## Abstract\b/im.test(text) && referencesHeading.test(text)
+  const patch = mode === 'revise' && (parts.length > 1 || protectedArticle)
   const used = new Set(), issues = [], revised = []
   for (const [index,part] of parts.entries()) {
     const payload = {...input,text:part.text,sources:pack,part:index+1,partCount:parts.length}
-    const raw = await request(ask,patch ? patchTask : task,payload)
+    const raw = await request(ask,patch ? patchTask : task,payload,limit)
     if (mode === 'review') {
       issues.push(...issuesFrom(raw,part.text,pack))
     } else if (patch) {
@@ -468,5 +492,289 @@ export async function writePaper({mode,topic = '',journal = 'IME',sources = [],t
   if (mode === 'review') return issues
   const result = revised.join('')
   if (mode === 'revise' && result.trim() === text.trim()) throw new Error('没有得到有依据的修改，原稿保持不变。')
+  if (protectedArticle) preserveArticle(text,result)
   return finishManuscript(result,text,pack,used)
+}
+
+function preserveArticle(original,result) {
+  const bibliography = original.slice(original.search(referencesHeading))
+  if (!result.endsWith(bibliography)) throw new Error('修订改变了原始书目，未替换原稿。')
+  const required = original.match(/^#{1,2} .+$|\[S\d+, p\. \d+(?:, ¶\d+)?\]/gm) || []
+  if (required.some(marker => !result.includes(marker))) throw new Error('修订遗漏了章节或原文证据，未替换原稿。')
+  const oldParts = original.split(/^## /m), next = result.split(/^## /m)
+  if (oldParts.length !== next.length || oldParts.some((part,i) => next[i].length < 0.55 * part.length)) {
+    throw new Error('修订导致章节大幅缺失，未替换原稿。')
+  }
+  checkSection(result.slice(0,result.search(/^## 2\b/m)),'opening')
+  checkSection(result.slice(result.search(/^## 2\b/m),result.search(/^## 4\b/m)),'core')
+  checkSection(result.slice(result.search(/^## 4\b/m),result.search(referencesHeading)),'application')
+}
+
+const assessmentTask = researchRules + `
+Conduct an adversarial novelty screen before writing. Your first job is to invalidate a proposed contribution.
+If topic is broad, select ONE sharply defined question within it. If a proposition is supplied, test that
+proposition, without replacing it with an easier problem. Write the substantive analysis in Chinese.
+1. Contrast at least two distinct full-text records. In comparison give a separate source locator [S1:E1]
+for each factual claim, matching actual quote text. State the decisions, units, restrictions and conclusions
+that are supported. Title, reference-list, running-head and metadata evidence cannot support a result.
+2. Try to reproduce the proposed conclusion by changing variables, taking a special case, relaxing notation
+or applying an existing result. Test a degenerate distribution, dependence extreme or contract boundary.
+Give the strongest overlap objection in challenge, the derivation that would settle it and any unresolved risk.
+3. The nearby array is an additional title-only screen. Title similarity can motivate further reading but
+can NEVER establish results, non-overlap or priority. Mention the closest plausible collision by its [N1]
+identifier in challenge only, if relevant. If that unresolved match could contain the exact proposed result,
+choose hold and require inspection of its full text. Never cite a nearby title as primary evidence.
+4. Gap must identify a precise conditional difference within the evidence studied and a measurable actuarial
+consequence. Plan must state a candidate proposition with quantifiers and conditions, a proof route, the
+benchmark recovered as a limit and a falsifier. Do not claim universal novelty. For a hold, give the
+specific missing passage, prior result or counterexample and what to check before reconsidering.
+5. Default verdict is hold. Use advance only if the quoted evidence supports the comparison, the proposed
+extension is nontrivial, a conditional mathematical contribution looks defensible, and there is no known
+duplicate or critical unresolved overlap. For incomplete evidence, prior coverage, an equivalent result or a
+cosmetic change, return hold. Report the strongest blocking reason in blocker. Use "none" only if no
+blocking reason remains. All fields must be nonempty strings. Use no raw DOI or links.
+Return ONLY valid JSON
+{"verdict":"hold","title":"候选问题","comparison":"原文对照","gap":"有限范围内的差异","challenge":"反方论证及查新边界","plan":"可检验方案或补查步骤","blocker":"证据不足"}`
+
+function hold(topic, reason) {
+  return {
+    verdict:'hold', title:String(topic || '').trim() || '待核查的精算问题',
+    comparison:reason,
+    gap:'现有证据还不足以区分已有结论与拟议扩展。',
+    challenge:'未读题录只提供排查线索。现阶段无法排除已有等价命题或特例。',
+    plan:'请补读与问题最接近的全文，逐项核对模型假设、命题和证明，再重新审查。'
+  }
+}
+
+// A title or copied reading must not count as a second independent study.
+function eligibleSources(sources) {
+  const titles = new Set(), identifiers = new Set(), eligible = new Set()
+  for (const [i,{paper,reading}] of sources.entries()) {
+    const title = paper?.title?.normalize('NFKC').toLowerCase().replace(/[\s\p{P}]+/gu,'')
+    const doi = String(paper?.doi || '').toLowerCase().trim()
+    if (!title || titles.has(title) || (doi && identifiers.has(doi))) continue
+    if (!reading?.evidence?.length || (reading.doi && doi && reading.doi.toLowerCase() !== doi)) continue
+    const pages = new Set(reading.evidence.map(e => e.page))
+    if (reading.pageCount && pages.size !== reading.pageCount) continue
+    if (!reading.evidence.some(substantive)) continue
+    titles.add(title)
+    if (doi) identifiers.add(doi)
+    eligible.add('S' + (i+1))
+  }
+  return eligible
+}
+
+function substantive(item) {
+  return Boolean(item?.quote?.trim()) && !/^(?:文献|参考文献|页眉|封面|题录|目录|references?|front matter|metadata)$/i.test(item.kind)
+}
+
+// Resolve both the model's raw locator and the page notation seen by the author.
+function supports(text, pack) {
+  const ids = new Set(), papers = new Set()
+  for (const source of pack) {
+    for (const e of source.evidence) {
+      if (!substantive(e)) continue
+      const para = e.paragraph ? ', ¶' + e.paragraph : ''
+      const page = '[' + source.id + ', p. ' + e.page + para + ']'
+      if (text.includes('[' + e.id + ']') || text.includes(page)) {
+        ids.add(e.id)
+        papers.add(source.id)
+      }
+    }
+  }
+  return {ids,papers}
+}
+
+const comparisonCount = (matches,eligible) => [...matches].filter(id => eligible.has(id)).length
+
+const recheckTask = researchRules + `
+Independently adjudicate a provisional research proposal that failed the first priority screen. Work within
+the original direction. Treat the previous assessment as fallible. Inspect the supplied source page text
+near the disputed assumptions. Try to derive the proposed claim from the cited benchmark. Find the
+strongest equivalence or counterexample. If necessary, refine the proposal ONCE by introducing a
+substantively different theoretical mechanism within the direction, never cosmetic changes. Do not
+change a specific hypothesis requested by the author. Give an explicit derivation and a falsifiable test.
+A comparison with at least two distinct papers is necessary. Every factual statement in comparison must
+use only [S1:E1] type locators from the evidence array. No page locators from the first assessment.
+Use [N1] only in challenge for directly relevant title-only leads, never as a paper's finding.
+Verdict "conditional" authorises a limited mathematical WORKING PAPER, never a novelty claim. Use ONLY
+when a precise, nontrivial mechanism, proof or counterexample is defensible relative to verified evidence.
+State exactly why simple substitution in the benchmark does not yield it. Unchecked priority beyond the
+limited corpus must remain explicit. A broadly related title alone cannot prove or disprove novelty.
+If the precise theorem appears covered, the mechanism is a repackaging, a specifically unresolved
+near-match may imply it directly, or the evidence or proof strategy is insufficient, verdict must be "hold".
+Do not assume success is required. Answer in Chinese with nonempty strings. No URLs or DOI strings.
+Return only JSON
+{"verdict":"hold","title":"候选问题","comparison":"逐篇原文对照","gap":"准确的理论差异与保险决策","challenge":"最强反驳、核验理由与未决查新","plan":"带条件和量词的命题、推导、反例与可推翻的检验","blocker":"none if conditional, else reason"}`
+
+export async function assess(topic, sources = [], nearby = [], ask, prior=null) {
+  const question = requireText(topic,'研究问题')
+  const eligible = eligibleSources(sources)
+  if (eligible.size < 2) return hold(question,'至少需要两篇不同且各页均有可核查证据的相关全文。')
+  const titles = new Set(sources.map(s => s.paper.title.toLowerCase().trim()))
+  const dois = new Set(sources.map(s => s.paper.doi?.toLowerCase()).filter(Boolean))
+  const leads = []
+  for (const candidate of nearby) {
+    if (leads.length >= 15) break
+    const {title,journal,date,doi} = paperMeta(candidate)
+    if (titles.has(title.toLowerCase()) || (doi && dois.has(doi.toLowerCase()))) continue
+    titles.add(title.toLowerCase())
+    if (doi) dois.add(doi.toLowerCase())
+    leads.push({id:'N'+(leads.length+1),title,journal,date})
+  }
+  const input = {topic:question,nearby:leads}
+  const task=prior?recheckTask:assessmentTask
+  if(prior)input.prior=prior
+  const pack = evidencePack(sources, contextBudget(task,input))
+  const obj = decode(await request(ask,task,{...input,sources:pack}))
+  const blocked = obj.blocker != null && obj.blocker !== 'none'
+  const candidate=prior?'conditional':'advance'
+  const result = {verdict:obj.verdict===candidate && obj.blocker==='none' ? candidate : 'hold'}
+  for (const key of ['title','comparison','gap','challenge','plan']) {
+    const field = obj[key]
+    if (typeof field !== 'string' || !field.trim()) return hold(question,'审查缺少完整的对照、反证或研究计划。')
+    if (doiList(field).length || /https?:\/\//i.test(field)) return hold(question,'审查中出现无法按证据编号定位的引用。')
+    for (const [,id] of field.matchAll(/\[(N\d+)\]/g)) {
+      if (key !== 'challenge' || !leads.some(p => p.id === id)) return hold(question,'未精读题录被错误地用作证据，或题录编号无法核对。')
+    }
+    try {
+      result[key] = align(field.trim(),pack)
+    } catch {
+      return hold(question,'审查所引的页码或证据编号无法与本次精读记录对应。')
+    }
+  }
+  const count = comparisonCount(supports(obj.comparison,pack).papers,eligible)
+  if (result.verdict !== 'hold' && count < 2) return hold(question,'原文对照没有定位到两篇不同文献的实质性证据。')
+  if (!prior && count>=2 && obj.verdict==='hold' && blocked)result.recheck=true
+  if (blocked && obj.verdict === 'advance') {
+    result.challenge += '\n审查同时报告了尚未排除的疑点，结论不一致。请核实最接近的命题后重新审查。'
+  }
+  const refs = new Set(Array.from(result.challenge.matchAll(/\[(N\d+)\]/g),m => m[1]))
+  const names = leads.filter(p => refs.has(p.id)).map(p => p.id+'《'+p.title+'》')
+  if (names.length) result.challenge += '\n待补读题录 · ' + names.join('、')
+  result.challenge += '\n审查范围限于所选全文证据和 ' + leads.length + ' 条补充题录，不能据此认定首创。'
+  return result
+}
+
+const sectionRules = researchRules + `
+Write ONLY the requested parts of one English actuarial research manuscript. No code fences, no HTML,
+no editorial notes, no reference list. Respect the exact level-two headings in the requested order.
+Use a neutral scholarly voice and concise paragraphs. Explain mechanisms and avoid generic claims.
+Typeset inline mathematics as $...$ and display equations as $$...$$ using KaTeX-compatible notation.
+Identify all parameters, their units, time horizons and dependence assumptions. Keep the notation,
+definitions, numbered results and qualifications consistent with any sections already supplied.
+The screening judgment is a proposal, not evidence of novelty. For a conditional working paper,
+explicitly delimit the comparison in the introduction and conclusion, state that independent priority
+checks remain open. Do not use "novel", "new", "first", or "original" to describe the result. Earlier sections are the author's draft,
+not independent sources. Cite only supplied evidence with raw tokens like [S1:E2]. Do not copy the rendered
+page markers from the screening notes. No citations of title-only candidates or author-year references.
+Never invent evidence, datasets, empirical estimates, simulations, references or numeric performance.
+Distinguish proved results from conjecture. If the target statement fails, give a valid narrower result
+or an explicit counterexample. Do not claim to have established priority.`
+
+const coreTask = sectionRules + `
+Write roughly 1,200–1,500 words in two sections. Start directly at section 2.
+## 2. Model and benchmark
+Define the contract, loss process, information sets, timing of cash flows, valuation basis, decision
+criterion and admissible set as relevant. Derive the benchmark from the assumptions. Distinguish a
+published assumption from the reason it is imposed here. Cite specific source evidence for the comparison.
+## 3. Main result and proof
+Give an explicit Proposition 1 or Theorem 1, with quantifiers, scope and all conditions, followed by Proof.
+Show why the altered restriction matters. Derive intermediate identities and justify each inequality,
+interchange of limits, integrability, conditioning and dependence used. Address atoms and boundary cases
+when relevant. Verify the benchmark is recovered in its stated limit. If the ambitious claim cannot be
+proved, prove a substantive special case or negative result and explicitly isolate the remaining conjecture.
+Use complete mathematics, not an outline. No abstract, introduction, later sections or bibliography.`
+
+const applicationTask = sectionRules + `
+Read the supplied core critically. Write roughly 800–1,100 words continuing from its last equation.
+## 4. Worked comparison
+Construct a transparent actuarial example using the same assumptions and notation. Show the calculation
+for the benchmark and the changed model on the same basis. Label chosen parameters as hypothetical.
+Use exact algebra or verifiable arithmetic, with units and intermediate steps. Explain whether the
+decision changes and under which parameter values the change vanishes. Do not invent computed results.
+## 5. Robustness and limitations
+Stress-test a key condition, give a boundary, counterexample or dependence failure, and discuss which
+parts cannot be identified from practice. A future validation plan must state a comparator, data split,
+metric, uncertainty measure and outcome that would reject the claim. Keep adverse or null outcomes visible.
+## 6. Conclusion
+Summarise only what follows from the argument and the illustrative calculation. Name a remaining question.
+The result is conditional on the paper's assumptions and limited comparison set. No global novelty claim.`
+
+const openingTask = sectionRules + `
+Write the front of the supplied manuscript last. Read the core and application to capture the actual
+result, domain, limiting case and caveats. Do not add new theorems or alter the question.
+# A specific, descriptive English title
+## Abstract
+One paragraph of 130–200 words on the decision, model, conditional result, benchmark and limits. Do not
+cite the literature here. Follow with a single Keywords line containing four to six meaningful terms.
+## 1. Introduction
+Write roughly 550–800 words. Start from the actuarial decision and comparable contract, then develop the
+closest related work in the introduction. Cite AT LEAST TWO distinct substantive full-text records in
+separate claims using their [S1:E1] style IDs. For each, identify an exact supported condition or idea
+and how the baseline differs. Explain why the proof or decision changes, and why a routine special case
+does not answer the question. State the defensible, limited contribution without claiming uniqueness.
+End with a brief reading guide to sections 2–6. Do not repeat the remainder of the supplied paper.`
+
+function numberedHeadings(text) {
+  return Array.from(text.matchAll(/^##[ \t]+(\d+)(?:[.):]|[ \t])/gm),m => Number(m[1]))
+}
+
+function checkSection(text, stage) {
+  const expected = {core:'2,3',application:'4,5,6',opening:'1'}[stage]
+  const minWords = {core:240,application:160,opening:120}[stage]
+  if (numberedHeadings(text).join(',') !== expected || (text.match(/[a-zA-Z]{2,}/g) || []).length < minWords) {
+    throw new Error('章节不完整，请核查第 ' + expected + ' 节的标题、篇幅与正文。')
+  }
+  if (stage === 'opening') {
+    if (!/^# [^\n]+/.test(text) || !/^## Abstract\b/im.test(text) || !/\bkeywords\b/i.test(text)) {
+      throw new Error('论文缺少英文标题、摘要或关键词。')
+    }
+  } else if (/^# /m.test(text)) throw new Error('正文中出现额外的论文标题。')
+  const main = text.slice(text.search(/^## 3\b/m)).replace(/^## [^\n]+/,'')
+  if (stage === 'core' && (!/\b(?:proposition|theorem)\s+1\b/i.test(main) ||
+      !/\bproof\b/i.test(main) || !/(?:\$\$|\\\[)/.test(text))) {
+    throw new Error('核心章节缺少正式命题、证明或展示公式。')
+  }
+  if (stage === 'application' && !/\blimitation[s]?\b/i.test(text)) throw new Error('应用章节未说明研究局限。')
+  if (referencesHeading.test(text) || doiList(text).length || /https?:\/\/|\[N\d+\]|\b(?:first ever|first-ever|first (?:study|paper) to)\b/i.test(text)) {
+    throw new Error('本节包含未核实题录、首创声明或额外书目。')
+  }
+}
+
+export async function manuscript({topic, journal='IME', sources=[], assessment,sections={}},ask,progress=()=>{}) {
+  if (!['advance','conditional'].includes(assessment?.verdict)) throw new Error('创新性审查尚未通过，已停止写作。')
+  const question = requireText(topic,'研究问题')
+  const eligible = eligibleSources(sources)
+  const full = evidencePack(sources,Infinity)
+  const grounding = supports(requireText(assessment.comparison,'审查原文对照'),full)
+  if (comparisonCount(grounding.papers,eligible) < 2) throw new Error('审查依据与当前文献不符，请重新审查。')
+  const proposal = {verdict:assessment.verdict}
+  for (const key of ['title','comparison','gap','challenge','plan']) {
+    proposal[key] = requireText(assessment[key],'审查内容').split('\n待补读题录 · ')[0]
+  }
+  const input = {topic:question,journal,focus:directions[journal] || '',assessment:proposal}
+  const used = new Set()
+  async function section(stage,task,prior) {
+    const payload = {...input,stage,...prior}
+    const budget=stage==='core'?LIMIT:60000
+    const pack = evidencePack(sources,contextBudget(task,payload,budget),grounding.ids)
+    const raw = unwrap(sections[stage] || await request(ask,task,{...payload,sources:pack},budget))
+    checkSection(raw,stage)
+    const sectionSources = supports(raw,pack)
+    if (stage === 'opening' && comparisonCount(sectionSources.papers,eligible) < 2) {
+      throw new Error('引言未对照两篇可核查原文，未生成完整稿。')
+    }
+    const section=align(raw,pack,'',used)
+    if(stage!=='opening')sections[stage]=raw
+    return section
+  }
+  progress('1/3 · 推导基准模型与核心命题')
+  const core = await section('core',coreTask,{})
+  progress('2/3 · 展开算例、反例与适用边界')
+  const application = await section('application',applicationTask,{core})
+  progress('3/3 · 对照全文证据撰写引言与摘要')
+  const opening = await section('opening',openingTask,{core,application})
+  const text = [opening,core,application].join('\n\n')
+  return finishManuscript(text,'',full,used)
 }
