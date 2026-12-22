@@ -67,11 +67,23 @@ def request(method,path,body=None,**extra):
     return result.status,data
 try:
     with patch('lab.connected',return_value=True):
-        assert json.loads(request('GET','/lab/status')[1])['version']==3
+        assert json.loads(request('GET','/lab/status')[1])['version']==4
         for name in lab.ASSETS:
             assert request('GET','/'+name)[0]==200
-        for path in ['/.local/example.json','/.env','/../scripts/lab.py','/scripts/export_pdf.py']:
+        for path in ['/.local/v4-example.json','/.local/example.json','/.env','/../scripts/lab.py','/scripts/export_pdf.py']:
             assert request('GET',path)[0]==404
+    for name in ('case4','expand','scenarios','simulate','reproduce'):
+        assert request('POST','/lab/'+name,{'test':1},**{'X-Lab-Session':'bad'})[0]==403
+    assert 'paired' in json.loads(request('POST','/lab/scenarios',{'test':1})[1])
+    with patch('expand.expand',return_value={'papers':[]}) as search:
+        assert request('POST','/lab/expand',{'terms':['tail dependence'],'seeds':[]})[0]==200
+        search.assert_called_once_with(['tail dependence'],[])
+    plan=dict(scenario='pool',seed=148,draws=10000,grid=[0,0.5,1],params={})
+    rows=json.loads(request('POST','/lab/simulate',{'plan':plan})[1])
+    assert len(rows['rows'])==3 and rows['plan']==plan
+    assert request('POST','/lab/reproduce',{'result':rows})[1].startswith(b'PK')
+    rows['rows'][0]['estimate']=0
+    assert request('POST','/lab/reproduce',{'result':rows})[0]==400
     with patch('export_pdf.generate',return_value=b'%PDF-test') as make:
         for headers in [{'X-Lab-Session':'bad'},{'Origin':'https://example.org'},
                         {'Host':'localhost'},{'Sec-Fetch-Site':'cross-site'}]:
@@ -83,4 +95,4 @@ finally:
     server.shutdown()
     server.server_close()
     worker.join()
-print('V3 HTTP session, private storage boundaries and PDF export contract passed.')
+print('V4 HTTP session, private storage boundaries and PDF export contract passed.')

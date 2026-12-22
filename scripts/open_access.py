@@ -2,10 +2,12 @@
 import http.client
 import ipaddress
 import json
+from collections import OrderedDict
 from pathlib import Path
 import re
 import socket
 import ssl
+import threading
 import time
 from urllib.parse import unquote, urlsplit
 
@@ -13,6 +15,9 @@ ROOT = Path(__file__).resolve().parents[1]
 INDEX = ROOT / "data" / "open_access.json"
 MAX_BYTES = 15 * 1024 * 1024
 TIMEOUT = 20
+_DISCOVERED = OrderedDict()
+_LOCK = threading.Lock()
+DOI = re.compile(r"10\.\d{4,9}/[a-z0-9._-]{1,128}", re.I | re.ASCII)
 
 # Each service has a specific document path. Match exact host names, not suffixes.
 DSpace = {
@@ -114,15 +119,32 @@ def _fetch(url):
         conn.close()
 
 
+def _register(doi, entry):
+    """Internal metadata hook, never exposed by the HTTP API. No persistence."""
+    if not DOI.fullmatch(doi):
+        raise ValueError("文献 DOI 无效。")
+    host, _ = _validate(entry["url"])
+    if entry["source"] != SOURCES[host][0]:
+        raise ValueError("全文来源与域名不符。")
+    with _LOCK:
+        _DISCOVERED[doi.lower()] = entry["url"]
+        _DISCOVERED.move_to_end(doi.lower())
+        while len(_DISCOVERED) > 2048:
+            _DISCOVERED.popitem(last=False)
+
+
 def download(doi):
-    """Return PDF bytes for an indexed DOI only. Raise ValueError on a missing or failed download."""
-    if not isinstance(doi, str) or not re.fullmatch(r"10\.\d{4,9}/[a-z0-9._-]{1,128}", doi.strip(), re.I):
+    """Return bytes only for a catalog or process-local discovery DOI."""
+    if not isinstance(doi, str) or not DOI.fullmatch(doi.strip()):
         raise ValueError("请提供文库中的 DOI。")
+    key = doi.strip().lower()
     try:
-        entry = json.loads(INDEX.read_text(encoding="utf-8")).get(doi.strip().lower())
-        if not entry:
+        entry = json.loads(INDEX.read_text(encoding="utf-8")).get(key)
+        with _LOCK:
+            url = entry["url"] if entry else _DISCOVERED.get(key)
+        if not url:
             raise ValueError("暂未找到公开 PDF，请查看原文或手动导入。")
-        return _fetch(entry["url"])
+        return _fetch(url)
     except (TimeoutError, socket.timeout) as exc:
         raise ValueError("下载公开 PDF 超时，请稍后重试。") from exc
     except (OSError, http.client.HTTPException, KeyError, json.JSONDecodeError) as exc:

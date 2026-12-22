@@ -1,3 +1,4 @@
+import {insertSimulation,assertExperiment} from './numerical.js'
 // All model I/O goes through ask(prompt). Source documents and model responses
 // are untrusted data. Nothing here reads a file or executes generated code.
 const LIMIT = 35000
@@ -94,8 +95,8 @@ Use kind such as 研究问题, 假设, 方法, 命题, 证明, 数据, 结果, �
 Keep each note under 100 Chinese characters and the fragment summary under 350 Chinese characters.`
 
 function paperMeta(paper) {
-  const {title, doi = '', authors = [], date = '', journal = '', version = ''} = paper || {}
-  return {title: requireText(title,'文献题名'), doi, authors, date, journal, version}
+  const {title, doi = '', authors = [], date = '', journal = '', version = '', venue} = paper || {}
+  return {title: requireText(title,'文献题名'), doi, authors, date, journal, version, venue}
 }
 
 function readingBatches(paper, pages) {
@@ -355,6 +356,7 @@ and cross-references after each change. Narrow an unsupported claim instead of f
 Return the complete revised text, never just the changed passages or an explanation of edits.`
 
 const patchTask = researchRules + `
+The region between <!-- actuarial-simulation --> and <!-- /actuarial-simulation --> is immutable output of a local program. Never alter its table, parameters or caption. Discuss inconsistencies separately and do not invent replacement results.
 If partCount is 1, this is the entire manuscript. Otherwise this is one fragment of a long manuscript.
 Apply only selected review items that clearly concern this text. Prefer the smallest sufficient changes.
 Preserve unchanged material, citations, numbering, cross-references, adverse results and caveats. Use direct
@@ -437,7 +439,7 @@ function finishManuscript(result, original, pack, used) {
     const {authors,date,journal,title,doi} = paper
     if ((doi && prior.has(doi.toLowerCase())) || original.includes('[' + id + '] ')) continue
     const year = String(date).slice(0,4)
-    const venue = directions[journal]?.split('. ')[0] || journal
+    const venue = paper.venue || directions[journal]?.split('. ')[0] || journal
     const versionNote=paper.version?.includes('预印本')?'Preprint consulted, pagination refers to the preprint':paper.version?.includes('仓储稿')?'Repository copy consulted, version to verify':''
     const line = [authors.join(', '), year && '(' + year + ')', title, venue, versionNote, doi && 'https://doi.org/' + doi]
       .filter(Boolean).join('. ').replace(/[\r\n]+/g,' ')
@@ -467,7 +469,7 @@ export async function writePaper({mode,topic = '',journal = 'IME',sources = [],t
   const worst = mode === 'revise' && patchTask.length > task.length ? patchTask : task
   // Keep typical research manuscripts together, especially proofs that
   // refer to assumptions in earlier sections. Very large inputs still chunk.
-  const limit = mode !== 'draft' && text.length >= 15000 && text.length <= 35000 ? 60000 : LIMIT
+  const limit = mode !== 'draft' && text.includes('<!-- actuarial-simulation -->') && text.length<=70000 ? 95000 : mode !== 'draft' && text.length >= 15000 && text.length <= 35000 ? 60000 : LIMIT
   const room = contextBudget(worst,{...input, text:'', part:999999, partCount:999999},limit)
   const notesRoom = Math.min(room-1200,Math.max(8500,room-JSON.stringify(text).length))
   const pack = evidencePack(sources,notesRoom)
@@ -491,6 +493,7 @@ export async function writePaper({mode,topic = '',journal = 'IME',sources = [],t
   }
   if (mode === 'review') return issues
   const result = revised.join('')
+  if(mode==='revise')assertExperiment(text,result)
   if (mode === 'revise' && result.trim() === text.trim()) throw new Error('没有得到有依据的修改，原稿保持不变。')
   if (protectedArticle) preserveArticle(text,result)
   return finishManuscript(result,text,pack,used)
@@ -742,7 +745,7 @@ function checkSection(text, stage) {
   }
 }
 
-export async function manuscript({topic, journal='IME', sources=[], assessment,sections={}},ask,progress=()=>{}) {
+export async function manuscript({topic, journal='IME', sources=[], assessment,sections={},experiment=null},ask,progress=()=>{}) {
   if (!['advance','conditional'].includes(assessment?.verdict)) throw new Error('创新性审查尚未通过，已停止写作。')
   const question = requireText(topic,'研究问题')
   const eligible = eligibleSources(sources)
@@ -753,11 +756,16 @@ export async function manuscript({topic, journal='IME', sources=[], assessment,s
   for (const key of ['title','comparison','gap','challenge','plan']) {
     proposal[key] = requireText(assessment[key],'审查内容').split('\n待补读题录 · ')[0]
   }
+  if(experiment)proposal.proofComparison=assessment.rows?.map(({source,name,assumptions,claim,proof,delta})=>({source,name,assumptions,claim,proof,delta}))
   const input = {topic:question,journal,focus:directions[journal] || '',assessment:proposal}
   const used = new Set()
   async function section(stage,task,prior) {
     const payload = {...input,stage,...prior}
-    const budget=stage==='core'?LIMIT:60000
+    const budget=experiment?85000:stage==='core'?LIMIT:60000
+    if(experiment)task+='\nUse the checked theorem comparison to specify exactly which proof step ceases to hold or must be replaced. Distinguish direct consequences from additional results. Do not claim priority.'
+    if(input.experiment)task+=`
+The experiment field contains actual local Python Monte Carlo output conditional on hypothetical parameters. A fixed Table 1 and Figure 1 will be inserted at the end of section 4. Never make a table or figure yourself.
+In section 4 interpret the reported series and uncertainty in the units of the contract. Distinguish an analytic benchmark from another simulated payoff. Do not invent values, datasets, validation, statistical significance or additional experiments. Refer to the figures without copying the entire table. State if the simulation checks only a special case. Never label the executed calculation as future work.`
     const pack = evidencePack(sources,contextBudget(task,payload,budget),grounding.ids)
     const raw = unwrap(sections[stage] || await request(ask,task,{...payload,sources:pack},budget))
     checkSection(raw,stage)
@@ -772,9 +780,11 @@ export async function manuscript({topic, journal='IME', sources=[], assessment,s
   progress('1/3 · 推导基准模型与核心命题')
   const core = await section('core',coreTask,{})
   progress('2/3 · 展开算例、反例与适用边界')
+  const result=experiment?await experiment(core):null
+  if(result)input.experiment=result
   const application = await section('application',applicationTask,{core})
   progress('3/3 · 对照全文证据撰写引言与摘要')
   const opening = await section('opening',openingTask,{core,application})
   const text = [opening,core,application].join('\n\n')
-  return finishManuscript(text,'',full,used)
+  return insertSimulation(finishManuscript(text,'',full,used),result)
 }

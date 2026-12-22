@@ -1,21 +1,24 @@
 // One user action starts the whole workflow. Checkpoints contain DOI identifiers,
 // never copies of PDFs. A manuscript lives in the normal, versioned document store.
+import {broaden,register,adjust} from './frontier.js'
+import {scrutinize} from './theorem.js'
+import {planExperiment} from './numerical.js'
 import {discover} from './discovery.js'
 import {assess, manuscript, writePaper, readPaper} from './research.js'
 
-export const phases=['四刊检索','全文精读','创新性判断','英文写作','逐轮评改','导出稿件']
+export const phases=['扩展检索','全文精读','定理对照','理论推导','模拟与写作','逐轮评改','导出稿件']
 export function createJob(topic,limit=3,rounds=2,journal=''){
   topic=topic.trim()
   if(!topic||topic.length>600)throw new Error('请输入研究方向，最多 600 字。')
   if(![2,3,4,5,6].includes(limit)||![1,2,3].includes(rounds)||!['','ASTIN','IME','NAAJ','SAJ'].includes(journal))
     throw new Error('请检查研究设置。')
   return {id:crypto.randomUUID(),topic,limit,rounds,journal,when:Date.now(),step:0,status:'running',
-    terms:[],matches:[],candidates:[],read:[],skipped:[],calls:0,tokens:0,completed:0}
+    version:4,history:[],direction:topic,external:[],terms:[],matches:[],candidates:[],read:[],skipped:[],calls:0,tokens:0,completed:0}
 }
-const defaults={discover,assess,manuscript,writePaper,readPaper}
+const defaults={discover,scrutinize,assess,manuscript,writePaper,readPaper}
 const titleOf=body=>body.split('\n')[0].replace(/^#+\s*/,'').slice(0,140)
-const metadata=({title,journal,authors,date,doi})=>({title,journal,authors,date,doi})
-const asSource=(item,p)=>({reading:item.reading,paper:{...metadata(p),version:item.origin}})
+const metadata=({title,journal,authors,date,doi,venue})=>({title,journal,authors,date,doi,venue})
+const asSource=(item,p)=>({reading:item.reading,pages:item.pages,paper:{...metadata(p),version:item.origin}})
 function validSource(item,p){
   const r=item?.reading
   return r?.doi===p.doi&&r.pageCount===item.pages.length&&r.evidence?.length>0&&
@@ -40,14 +43,22 @@ export async function runPipeline(job,io,engine=defaults){
   }
   if(['done','hold'].includes(job.status))return job
   job.status='running'
-  const {topic,limit,rounds}=job
+  const {limit,rounds}=job
+  const v4=job.version===4&&!!io.expand
+  if(v4){
+    register(job.external,index,oa)
+    io.register?.(job.external)
+  }
+  let topic=job.direction||job.topic
   const unchanged=()=>{
     check()
     if(job.docId&&(!job.doc||job.doc.time!==job.savedAt||job.doc.body!==job.doc.versions.at(-1)?.body))
     throw new Error('稿件已修改或删除，自动续跑已停止。请在编辑器用当前版本继续评改。')
   }
   unchanged()
-  if(!job.searched){
+  if(!job.searched&&v4){
+    await broaden({job,index,io,step,check,ask:call('search'),discover:engine.discover})
+  }else if(!job.searched){
     step(0,'扩展中英文术语，按相关性筛选四刊论文…')
     const result=await engine.discover(topic,papers,oa,async prompt=>{
       const raw=await call('search')(prompt)
@@ -61,7 +72,7 @@ export async function runPipeline(job,io,engine=defaults){
     job.searched=true
     step(0,'已筛选 '+job.matches.length+' 条相关题录。')
   }
-  if(job.candidates.length<2)return hold('可供精读的相关论文少于两篇。请扩大方向，或在手动研究中补充已获授权的 PDF 后重新检索。')
+  if(job.candidates.length<2&&!v4)return hold('可供精读的相关论文少于两篇。请扩大方向，或在手动研究中补充已获授权的 PDF 后重新检索。')
   const verified=()=>job.read.map(({doi,key})=>{
     const p=index.get(doi),item=shelf.get(doi)
     if(!p||!validSource(item,p)||key!==item.reading.key)
@@ -69,7 +80,7 @@ export async function runPipeline(job,io,engine=defaults){
     return asSource(item,p)
   })
   verified()
-  if(!job.assessment){
+  if(!job.assessment && job.candidates.length>=2){
     for(const doi of job.candidates){
       if(job.read.length>=limit)break
       if(job.read.some(r=>r.doi===doi)||job.skipped.some(s=>s.doi===doi))continue
@@ -108,13 +119,28 @@ export async function runPipeline(job,io,engine=defaults){
       job.read.push({doi,key:reading.key,origin,pages:reading.pageCount,count:reading.evidence.length})
       step(1,'已核对 '+job.read.length+' 篇全文。')
     }
-    if(job.read.length<2)return hold('核对通过的全文少于两篇，本次不判断创新性。请查看未读原因，补充 PDF 或调整方向后重试。')
-    step(2,'对照各文的模型、命题与假设，尝试用已有结论或反例推翻候选创新点…')
+    if(job.read.length<2&&!v4)return hold('核对通过的全文少于两篇，本次不判断创新性。请查看未读原因，补充 PDF 或调整方向后重试。')
+    step(2,'定位编号命题与证明，对照假设和推导，查找特例、等价结论或反例…')
     const nearby=job.matches.filter(d=>!job.read.some(r=>r.doi===d)).slice(0,15).map(d=>metadata(index.get(d)))
-    job.assessment=await engine.assess(topic,verified(),nearby,call('propose'))
+    job.assessment=v4?
+      await engine.scrutinize(topic,verified(),nearby,call('propose'),job.history.at(-1)?.assessment):
+      await engine.assess(topic,verified(),nearby,call('propose'))
     check()
   }
-  if(job.assessment.verdict==='hold'&&job.assessment.recheck){
+  if(v4&&!job.assessment)job.assessment={verdict:'hold',title:topic,comparison:'可精读的近邻文献少于两篇。',
+    challenge:'无法核查两篇独立的定理和证明。',gap:'请扩大查找与本问题具有相同约束或证明方法的研究。',rows:[]}
+  if(v4 && job.assessment.verdict==='hold' && job.history.length===0){
+    step(2,'首次审查未通过。调整理论条件，重新生成检索词…')
+    const next=await adjust(topic,job.assessment,call('propose'))
+    check()
+    job.history.push({topic,assessment:job.assessment,read:job.read,terms:job.terms,skipped:job.skipped,searchLog:job.searchLog})
+    Object.assign(job,{direction:next.direction,hints:next.terms,searched:false,terms:[],matches:[],read:[],candidates:[],skipped:[]})
+    delete job.assessment
+    delete job.searchLog
+    step(0,'已调整选题，即将重新检索新方向。')
+    return runPipeline(job,io,engine)
+  }
+  if(!v4&&job.assessment.verdict==='hold'&&job.assessment.recheck){
     step(2,'复核最强反例与相近命题，判断能否给出范围更明确的理论结果…')
     const nearby=job.matches.filter(d=>!job.read.some(r=>r.doi===d)).slice(0,15).map(d=>metadata(index.get(d)))
     const retry=await engine.assess(topic,verified(),nearby,call('propose'),job.assessment)
@@ -124,19 +150,31 @@ export async function runPipeline(job,io,engine=defaults){
   }
   if(!['advance','conditional'].includes(job.assessment.verdict))return hold('现有证据未通过创新性审查，已保留逐篇比较和进一步核查建议。')
   const sources=verified()
-  const journal=job.journal||sources[0].paper.journal
+  const journal=job.journal||sources.find(s=>s.paper.journal!=='EXT')?.paper.journal||'IME'
   const params={topic,journal,sources,assessment:job.assessment}
   if(!job.doc){
     step(3,'组织英文论文与数学论证…')
     job.sections??={}
-    const body=await engine.manuscript({...params,sections:job.sections},call('draft'),line=>step(3,line))
+    const experiment=async core=>{
+      if(!job.experiment){
+        step(4,'根据模型与命题设计实验，调用本机 Python 运行 Monte Carlo 模拟…')
+        const catalog=await io.scenarios()
+        job.experiment=await planExperiment({...params,core,catalog},call('design'),io.simulate)
+        check()
+        step(4,'模拟已完成。正在对照数值结果与理论基准…')
+      }
+      return job.experiment
+    }
+    const body=await engine.manuscript({...params,sections:job.sections,experiment:v4?experiment:null},
+      call('draft'),line=>step(job.experiment?4:3,line))
     check()
     const refs=job.read.map(r=>r.doi)
     delete job.sections
     job.docId=job.id
     job.doc={id:job.id,time:Date.now(),body,title:titleOf(body),journal,lang:'en',topic,
       versions:[{time:Date.now(),body,label:'英文初稿'}],selected:[],round:0,deep:true,refs,requiredRefs:[...refs],
-      study:{assessment:job.assessment,firstAssessment:job.firstAssessment,terms:job.terms,read:job.read,nearby:job.matches.filter(d=>!refs.includes(d)).slice(0,15)}}
+      study:{assessment:job.assessment,history:job.history,external:job.external,searchLog:job.searchLog,
+        originalTopic:job.topic,experiment:job.experiment,firstAssessment:job.firstAssessment,terms:job.terms,read:job.read,nearby:job.matches.filter(d=>!refs.includes(d)).slice(0,15)}}
     job.savedAt=job.doc.time
     save(job,true)
   }
@@ -153,7 +191,7 @@ export async function runPipeline(job,io,engine=defaults){
       'Independently check the latest revision. Recheck the mathematics, claims, citations, notation, and consistency across sections.'
     const context={...params,text:d.body,topic:topic+'\n'+job.assessment.title+'\n'+focus}
     if(!job.pending){
-      step(4,prefix+'以最新稿件为准，审查论证、引用与行文…')
+      step(5,prefix+'以最新稿件为准，审查论证、引用与行文…')
       const issues=await engine.writePaper({...context,mode:'review'},call('review'))
       unchanged()
       d.report=issues;d.round=n;d.selected=[];d.inspected=d.versions.length-1;d.reportMode='ChatGPT 评阅'
@@ -163,7 +201,7 @@ export async function runPipeline(job,io,engine=defaults){
     }
     const valid=d.report.filter(item=>!item.unverified)
     if(!valid.length){job.pending=false;break}
-    step(4,prefix+'核对 '+valid.length+' 条意见，修订全文…')
+    step(5,prefix+'核对 '+valid.length+' 条意见，修订全文…')
     const body=await engine.writePaper({...context,mode:'revise',selected:valid},call('revise'))
     unchanged()
     if(body===d.body||body.length<d.body.length*.65)throw new Error('修订稿未变化或篇幅大幅缩减，已保留原稿及本轮评阅。')
@@ -172,6 +210,6 @@ export async function runPipeline(job,io,engine=defaults){
     checkpoint()
   }
   job.status='done'
-  step(5,'已完成 '+d.round+' 轮评阅、'+job.completed+' 轮修订。'+(job.completed<rounds?'本轮没有可自动采纳的新意见，提前结束。':'')+'请核查证明与引用后再使用。')
+  step(6,'已完成 '+d.round+' 轮评阅、'+job.completed+' 轮修订。'+(job.completed<rounds?'本轮没有可自动采纳的新意见，提前结束。':'')+'请核查证明与引用后再使用。')
   return job
 }

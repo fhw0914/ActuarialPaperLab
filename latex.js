@@ -1,9 +1,13 @@
 // Self-contained manuscript for XeLaTeX or Tectonic. Only the fixed template
 // and a small mathematical vocabulary can contribute executable LaTeX.
+import {chartTex} from './numerical.js'
+
 const preamble = String.raw`% Compile with XeLaTeX or Tectonic. No external bibliography required.
 \documentclass[11pt,a4paper]{article}
 \usepackage[margin=29mm,top=30mm,bottom=30mm,headheight=15pt]{geometry}
 \usepackage{fontspec,amsmath,amssymb,booktabs,tabularx,xcolor}
+\newfontfamily\plotnumbers{lmroman10-regular.otf}
+\newcommand{\compactnumbers}{\plotnumbers\fontsize{8pt}{10pt}\selectfont}
 \usepackage[unicode,hidelinks]{hyperref}
 \definecolor{ink}{HTML}{183F35}
 \setlength{\parindent}{1.35em}
@@ -33,6 +37,7 @@ const preamble = String.raw`% Compile with XeLaTeX or Tectonic. No external bibl
   {\bfseries\color{ink}Abstract.}\enspace\ignorespaces}{\end{quote}}
 \newcommand{\referenceitem}{\par\smallskip\noindent\hangindent=2em\hangafter=1\relax}
 \newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{R}{>{\raggedleft\arraybackslash}X}
 `.trim()
 
 const esc = {
@@ -133,15 +138,70 @@ function inline(s, refs, nested = false) {
 }
 
 const row = s => s.trim().replace(/^\||\|$/g,'').split(/(?<!\\)\|/).map(x => x.trim().replace(/\\\|/g, '|'))
-function table(rows, refs) {
+function readTable(lines, at) {
+  if (!lines[at]?.includes('|') || !lines[at+1]?.includes('|')) return null
+  const header = row(lines[at]), separator = row(lines[at+1])
+  if (header.length < 2 || header.length > 12 || header.length !== separator.length ||
+      !separator.every(x => /^:?-{2,}:?$/.test(x))) return null
+  const rows = [header]
+  let end = at+1
+  while (lines[end+1]?.includes('|')) {
+    const next = row(lines[end+1])
+    if (next.length !== header.length) break
+    rows.push(next)
+    end++
+  }
+  return {rows,end}
+}
+
+const decimal = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/
+function numericChart(rows) {
+  if (rows.length<3 || rows.length>22 || ![4,5].includes(rows[0].length)) return ''
+  const data = rows.slice(1)
+  if (!data.every(r=>r.every(value=>decimal.test(value) && Number.isFinite(+value)))) return ''
+  // Only numerical data enters the picture generator. The first line is
+  // discarded by chartTex. Do not pass user-authored headers or captions.
+  // Older offline Tectonic caches do not contain lmroman9 or lcircle10.
+  // Reuse the document's scalable Latin Modern face for labels and dots.
+  return chartTex(['| x |',...data.map(r=>'| '+r.join(' | ')+' |')].join('\n'))
+    .replace('\\footnotesize','\\compactnumbers')
+    .replaceAll('\\circle*{5}','\\makebox(0,0){\\normalfont\\normalsize\\textbullet}')
+}
+
+function figure(picture, caption, refs) {
+  // chartTex opens a minipage so the caption can live inside the same box.
+  return [picture,'\\normalfont\\raggedright\\small\\color{black}%',inline(caption,refs),
+    '\\par\\end{minipage}\\par\\medskip'].join('\n')
+}
+
+function table(rows, refs, caption, simulation) {
   const cols = rows[0].length
-  const cell = (s, header) => (header ? '\\bfseries ' : '') + inline(s, refs)
+  const numeric = simulation && [4,5].includes(cols) && rows.slice(1).every(r => r.every(v=>decimal.test(v)))
+  const width = Math.max(...rows.slice(1).map(r=>Math.max(...r.map(s=>s.length))))
+  const compact = width>15
+  const cell = (s, header) => {
+    if (!numeric) return (header ? '\\bfseries ' : '') + inline(s, refs)
+    if (header) {
+      const chunks = s.split(/([A-Za-z0-9]{11,}|[A-Z]{8,})/g)
+      return '\\bfseries ' + chunks.map((part,i)=>{
+        if (i%2===0) return text(part)
+        return part.split(/(?<=[a-z])(?=[A-Z])/g)
+          .flatMap(word=>word.length>10 || /^[A-Z]{8,}$/.test(word) ? word.match(/.{1,7}/g) : [word])
+          .map(text).join('\\allowbreak{}')
+      }).join('')
+    }
+    const digits = text(s).replace(/(\d{16})(?=\d)/g,'$1\\allowbreak{}')
+    return (compact?'\\compactnumbers ':'') + (s.length>19 ? digits.replace(/([eE])/, '\\allowbreak{}$1') : digits)
+  }
   return [
-    '\\par\\medskip\\noindent\\begingroup\\small\\renewcommand{\\arraystretch}{1.23}%',
-    '\\begin{tabularx}{\\linewidth}{@{}*{' + cols + '}{L}@{}}', '\\toprule',
+    '\\par\\medskip\\noindent\\begin{minipage}{\\linewidth}%',
+    caption ? '\\small\\raggedright '+inline(caption,refs)+'\\par\\smallskip' : '',
+    '\\small\\renewcommand{\\arraystretch}{1.23}%',
+    numeric ? '\\setlength{\\tabcolsep}{3pt}%' : '',
+    '\\noindent\\begin{tabularx}{\\linewidth}{@{}*{' + cols + '}{'+(numeric?'R':'L')+'}@{}}', '\\toprule',
     ...rows.map((r, i) => r.map(c => cell(c,i===0)).join(' & ') + ' \\\\' + (i===0 ? ' \\midrule' : '')),
-    '\\bottomrule', '\\end{tabularx}\\endgroup\\par\\medskip'
-  ].join('\n')
+    '\\bottomrule', '\\end{tabularx}\\par\\end{minipage}\\par\\medskip'
+  ].filter(Boolean).join('\n')
 }
 
 export function toLatex(body) {
@@ -153,6 +213,7 @@ export function toLatex(body) {
   const refs = new Set([...raw.matchAll(/^\s*\[(S\d+)\]\s+/gm)].map(m => m[1]))
   const output = [preamble,'\\begin{document}']
   let scope = '', references = false, title = false
+  let simulation = false, pendingPicture = ''
   function close() {
     if (scope) output.push('\\end{' + scope + '}')
     scope = ''
@@ -160,6 +221,22 @@ export function toLatex(body) {
   for (let i=0;i<lines.length;i++) {
     const line = lines[i]
     if (!line) continue
+    if (line === '<!-- actuarial-simulation -->') {
+      simulation = true
+      pendingPicture = ''
+      continue
+    }
+    if (line === '<!-- /actuarial-simulation -->') {
+      if (pendingPicture) output.push(figure(pendingPicture,'',refs))
+      simulation = false
+      pendingPicture = ''
+      continue
+    }
+    if (simulation && pendingPicture && /^\*\*Figure\s+\d+\b/i.test(line)) {
+      output.push(figure(pendingPicture,line,refs))
+      pendingPicture = ''
+      continue
+    }
     const heading = line.match(/^(#{1,6})\s+(.+)$/)
     if (heading) {
       close()
@@ -174,21 +251,23 @@ export function toLatex(body) {
         scope = 'summary'
       } else {
         const cmd = level <= 2 ? 'section' : level === 3 ? 'subsection' : 'subsubsection'
-        const star = references || label !== clean || /^acknowledg/i.test(clean)
+        const star = simulation || references || label !== clean || /^acknowledg/i.test(clean)
         output.push('\\' + cmd + (star ? '*' : '') + '{' + inline(label,refs) + '}')
       }
       continue
     }
-    if (line.includes('|') && lines[i+1]?.includes('|')) {
-      const header = row(line), separator = row(lines[i+1])
-      if (header.length >= 2 && header.length <= 12 && header.length === separator.length &&
-          separator.every(x => /^:?-{2,}:?$/.test(x))) {
-        const rows = [header]
-        i++
-        while(lines[i+1]?.includes('|') && row(lines[i+1]).length === header.length) rows.push(row(lines[++i]))
-        output.push(table(rows,refs))
-        continue
-      }
+    const caption = /^\*\*Table\s+\d+\b/i.test(line) ? line : ''
+    let at = i
+    if (caption) {
+      at++
+      while (lines[at] === '') at++
+    }
+    const input = readTable(lines,at)
+    if (input) {
+      output.push(table(input.rows,refs,caption,simulation))
+      if (simulation) pendingPicture = numericChart(input.rows)
+      i = input.end
+      continue
     }
     if (line.startsWith('$$') || line.startsWith('\\[')) {
       const end = line.startsWith('$$') ? '$$' : '\\]'

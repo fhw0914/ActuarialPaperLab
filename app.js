@@ -1,3 +1,4 @@
+import {previewBlock,experimentPattern,simulationBlock,chartSVG} from './numerical.js'
 import {toLatex} from './latex.js'
 import {studio} from './studio.js'
 import {typeset} from './typeset.js'
@@ -33,7 +34,7 @@ function shell(){
     <nav id="nav">${Object.keys(labels).slice(0,6).map(k=>`<a href="#${k}" ${current===k?'aria-current="page"':''}>${labels[k]}</a>`).join('')}</nav>
     <div class="tools">${btn('settings',icon('settings',20),'round','模型设置')}<span class="divider"></span>
     <a class="mydocs ${page==='docs'?'on':''}" href="#docs">${icon('folder-closed',18)} 我的稿件</a>${btn('menu',icon('menu',23),'round mobileMenu','导航菜单')}</div></div>`
-  $('#footer').innerHTML=`<div class="wrap line foot"><span>ActuarialLab <small>v3.0</small></span><div>${btn('about','数据与使用说明','plain')}${link('https://github.com/fhw0914/ActuarialPaperLab','GitHub')}</div></div>`
+  $('#footer').innerHTML=`<div class="wrap line foot"><span>ActuarialLab <small>v4.0</small></span><div>${btn('about','数据与使用说明','plain')}${link('https://github.com/fhw0914/ActuarialPaperLab','GitHub')}</div></div>`
   document.title=labels[page]+' · ActuarialLab 精算论文工作台'
 }
 function card(k,i){
@@ -47,7 +48,7 @@ const art=surface()
 function home(){return `<section class="hero"><div class="wrap heroInner">
   <div class="pitch"><div class="eyebrow"><b></b> ACTUARIAL RESEARCH</div>
     <h1>精算论文工作台</h1>
-    <p>输入研究方向，精读四刊全文，<br class="narrow">撰写英文论文并逐轮评改。</p>
+    <p>输入研究方向，扩查文献、对照证明，<br class="narrow">运行数值模拟并逐轮评改英文稿。</p>
     <div class="actions"><a class="btn primary" href="#research">${icon('book-open',19)} 自动研究</a><a class="btn" href="#review">${icon('file-search',19)} 评阅论文</a></div>
   </div>${art}</div></section>
   <div class="wrap homeContent"><section><div class="line sectionTitle"><div class="titleGroup"><h2>精算四大刊</h2><span>共 ${fmt(data.length)} 篇</span></div>
@@ -89,10 +90,10 @@ function results(){
 }
 function paperDetail(doi){
   const p=lookup.get(doi), j=journals[p.journal]
-  pop('文献详情',`<div class="meta">${journalTag(p.journal)} ${j.name} · ${p.date.slice(0,7)}</div>
+  pop('文献详情',`<div class="meta">${journalTag(p.journal)} ${esc(j?.name||p.venue)} · ${p.date.slice(0,7)}</div>
     <h3 class="paperHeading">${esc(p.title)}</h3><p>${esc(p.authors.join(', '))}</p>
     ${studio.oa(doi)?`<p>${link(studio.oa(doi).url,'公开 PDF · '+esc(studio.oa(doi).source))} · ${esc(studio.oa(doi).version)}</p>`:'<p>未匹配到开放版本，可在本机导入已获取的 PDF。</p>'}<div class="doi">DOI &nbsp; ${link(doiLink(p),esc(p.doi))}</div>
-    <div class="actions">${studio.entry(doi)}${btn('explore:'+doi,icon('lightbulb')+' 探索选题','btn primary')}${btn('cite:'+doi,icon('copy')+' 复制 BibTeX')}${saveBtn(doi)}</div>
+    <div class="actions">${studio.entry(doi)}${j?btn('explore:'+doi,icon('lightbulb')+' 探索选题','btn primary'):''}${btn('cite:'+doi,icon('copy')+' 复制 BibTeX')}${j?saveBtn(doi):''}</div>
     <div class="sectionBlock"><h3>题名相关文献</h3>${references(search(data,p.title,true).filter(x=>x.doi!==p.doi).slice(0,3))}</div>`)
 }
 function references(ps){return ps.map(p=>`<div class="reference"><div>${journalTag(p.journal)}<small>${p.date.slice(0,4)}</small></div>${btn('open:'+p.doi,esc(p.title),'paperTitle')}</div>`).join('')||'<p class="muted">尚未匹配到相关题名，请尝试更具体的精算术语。</p>'}
@@ -251,6 +252,8 @@ function fitTitle(){
 }
 window.addEventListener('resize',fitTitle)
 function markup(text){
+  if(text.match(experimentPattern))return text.split(/(<!-- actuarial-simulation -->[\s\S]*?<!-- \/actuarial-simulation -->)/g)
+    .map((part,i)=>i%2?previewBlock(part):markup(part)).join('')
   const read=current.requiredRefs||current.refs.filter(doi=>studio.has(doi))
   text=text.replace(/(\[S\d+, p\. \d+(?:, ¶\d+)?\])(?:[ \t]*\1)+/g,'$1')
   function point(label,source,page){
@@ -271,9 +274,9 @@ function edit(){
   return `<div class="wrap inner edit"><div class="line"><a class="textLink" href="#docs">${icon('arrow-left',16)} 我的稿件</a>${modeNote()}</div>
     <textarea id="title" rows="1" aria-label="稿件名称" maxlength="160">${esc(d.title)}</textarea>
     <div class="line editBar"><div class="actions">${journalTag(d.journal)} <small id="autosave">当前浏览器 · 自动保存</small></div>
-    <div class="actions">${d.study?btn('study',icon('microscope',16)+' 创新性判断','btn sm'):''}${btn('snapshot',icon('save',16)+' 保存版本','btn sm')}${btn('versions',icon('history',16)+' 版本记录','btn sm')}${btn('export',icon('download',16)+' 导出','btn sm')}</div></div>
+    <div class="actions">${d.study?btn('study',icon('microscope',16)+(d.study.experiment?' 查新与模拟':' 创新性判断'),'btn sm'):''}${btn('snapshot',icon('save',16)+' 保存版本','btn sm')}${btn('versions',icon('history',16)+' 版本记录','btn sm')}${btn('export',icon('download',16)+' 导出','btn sm')}</div></div>
 
-    ${useGPT()?`<div class="line writingInfo"><span>${d.demoUsage?btn('demoUsage','案例用量','textLink')+' · ':''}ChatGPT · ${d.refs.filter(doi=>studio.has(doi)).length} 篇全文证据。可逐条采纳，或设置连续评改。</span>${btn('rounds',icon('refresh-cw',16)+' 多轮评改','btn sm')}</div>`:''}
+    ${useGPT()?`<div class="line writingInfo"><span>${d.study?.note?esc(d.study.note)+' · ':''}${d.demoUsage?btn('demoUsage','案例用量','textLink')+' · ':''}ChatGPT · ${d.refs.filter(doi=>studio.has(doi)).length} 篇全文证据。可逐条采纳，或设置连续评改。</span>${btn('rounds',icon('refresh-cw',16)+' 多轮评改','btn sm')}</div>`:''}
     <div class="columns"><section class="panel editor"><div class="line"><div class="tabs">${btn('editing','编辑','tab active')}${btn('preview','预览','tab')}</div>${btn('inspect',icon('file-search',16)+(d.report?' 再次评阅':' 评阅此稿'),'btn primary sm')}</div>
       <textarea id="body" aria-label="论文编辑器" spellcheck="false">${esc(d.body)}</textarea><div id="preview" class="prose" hidden></div>
     </section><aside class="panel report" id="report"></aside></div></div>`
@@ -437,7 +440,7 @@ function exportOptions(){
     <div class="actions">${studio.local?btn('quickPDF',icon('download')+' 下载 PDF','btn primary'):''}
       ${btn('quickTex',icon('file-text')+' LaTeX 源文件 (.tex)') }${btn('print',icon('printer')+' 打印 / PDF')}</div>
     <p>请核对复杂公式。超出支持范围的数学命令会显示为原文。</p>
-    <div class="actions">${btn('md','Markdown') }${current.report?btn('reportMD','评阅报告'):''}${current.study?btn('studyMD','创新性判断'):''}</div>`)
+    <div class="actions">${current.study?.experiment?btn('replicate','模拟代码与数据 (.zip)')+btn('figure','矢量图 (.svg)'):''}${btn('md','Markdown') }${current.report?btn('reportMD','评阅报告'):''}${current.study?btn('studyMD','创新性判断'):''}</div>`)
 }
 async function exportManuscript(doc,pdf){
   if(!doc?.body.trim())return toast('找不到可导出的正文。')
@@ -464,7 +467,7 @@ async function handle(action,v){
     case 'settings':settings();break
     case 'switchGPT':localOnly=!localOnly;modal.close();refreshMode();break
     case 'demoUsage':{
-      const stage={search:'检索',read:'精读',propose:'选题',draft:'初稿',review:'评阅',revise:'修订'}
+      const stage={design:'模拟设计',search:'检索',read:'精读',propose:'选题',draft:'初稿',review:'评阅',revise:'修订'}
       const u=d.demoUsage
       const total=k=>u.reduce((n,r)=>n+r.usage[k],0)
       pop('案例用量',`<p>以下用量来自本机首次运行此案例的 Codex 回执，未重复计入页面统计。</p>
@@ -585,10 +588,31 @@ async function handle(action,v){
     }
     case 'delete':pop('删除本地稿件？',`<p>将删除《${esc(docs.find(x=>x.id===v).title)}》及其版本和评阅记录。此操作无法撤销。</p><div class="actions">${btn('close','保留稿件')}${btn('confirmDelete:'+v,'确认删除','btn danger')}</div>`);break
     case 'confirmDelete':studio.clearStudy(v);docs=docs.filter(x=>x.id!==v);saveDocs();render();break
-    case 'study':pop('创新性判断',studio.study(d.study),true);break
+    case 'study':pop(d.study.experiment?'查新与数值模拟':'创新性判断',studio.study(d.study),true);break
+    case 'figure':case 'replicate':{
+      const doc=v?docs.find(x=>x.id===v):d
+      const result=doc?.study?.experiment
+      if(!result)return toast('未保存实验方案。')
+      if(!doc.body.includes(simulationBlock(result)))return toast('当前版本与已执行实验的表格或说明不同。请恢复含原始模拟的版本后再导出。')
+      if(action==='figure'){
+        download(doc.title+'-figure.svg',new Blob([chartSVG(simulationBlock(result))],{type:'image/svg+xml'}))
+        modal.close()
+        break
+      }
+      toast('正在本机复跑并核对数据…')
+      download(doc.title+'-replication.zip',await studio.bundle(result))
+      if(modal.open)modal.close()
+      break
+    }
     case 'studyMD':{
       const {assessment:a,read}=d.study
-      const out=['# '+a.title,a.verdict==='conditional'?'有条件的理论扩展，优先权待查':'有限证据下的候选理论扩展，优先权待查',a.comparison,a.gap,a.challenge,a.plan]
+      const out=['# '+a.title,a.verdict==='hold'?'现有证据不足或已有研究覆盖':a.verdict==='conditional'?'有条件的理论扩展，优先权待查':'有限证据下的候选理论扩展，优先权待查',a.comparison,a.gap,a.challenge,a.plan]
+      for(const step of [...(d.study.history||[]),d.study]){
+        if(step.topic)out.push('## 原选题',step.topic,step.assessment.challenge)
+        if(step.searchLog)out.push('## 近邻排序',...step.searchLog.ranking.map(({doi,reason},i)=>(i+1)+'. '+doi+' · '+reason))
+        for(const r of step.assessment.rows||[])out.push('### '+step.read[r.source-1].doi+' · '+r.name+' · '+r.relation,
+          r.assumptions,r.claim+' (p. '+r.statement.page+')',r.proof+' (p. '+r.argument.page+')',r.delta)
+      }
       const first=d.study.firstAssessment
       if(first)out.push('## 首次审查',first.title,first.comparison,first.gap,first.challenge,first.plan)
       out.push('## 精读文献',...read.map(({doi},i)=>'S'+(i+1)+' · '+doi))
@@ -640,7 +664,7 @@ async function init(){
     if(!res.ok)throw new Error()
     data=indexPapers(await res.json());lookup=new Map(data.map(p=>[p.doi,p]))
   }catch{main.innerHTML=empty('未能打开文库','请检查网络连接，并通过网站地址访问。',btn('reload','重新加载'));$('[data-do="reload"]').onclick=()=>location.reload();return}
-  await studio.init({data,lookup,icon,journalTag,toast,pop,newPaper,getDoc,storeDoc,openDoc:id=>{localOnly=false;go('edit',id)},refresh:render})
+  await studio.init({data,lookup,knownExternal:()=>docs.flatMap(d=>d.study?.external||[]),icon,journalTag,toast,pop,newPaper,getDoc,storeDoc,openDoc:id=>{localOnly=false;go('edit',id)},refresh:render})
   window.addEventListener('hashchange',render);render()
 }
 init()

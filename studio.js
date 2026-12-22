@@ -1,3 +1,4 @@
+import {register} from './frontier.js'
 import {autopilot} from './autopilot.js'
 import {readPages} from './import.js'
 import {readPaper,propose,writePaper} from './research.js'
@@ -6,7 +7,7 @@ export const localURL='http://127.0.0.1:8773'
 const isMacLab=location.origin===localURL
 const usageURL='https://chatgpt.com/codex/settings/usage'
 const authHelp='https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan'
-let session='',ready=false,example=false,caseReady=false,oa={},shelf=new Map(),papers=[],catalog,ui,db
+let session='',ready=false,example=false,caseReady=false,case4=false,oa={},shelf=new Map(),papers=[],catalog,ui,db
 let query='',journal='',onlyOA=true,shown=7,chosen=[],seed='',proposals=[],paperSet=[],view='catalog',selection=''
 let stats={calls:0,inputs:0,outputs:0,cached:0,unknown:0}
 let active=null,flow
@@ -15,7 +16,7 @@ const txt=t=>String(t??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const b=(act,label,cls='btn sm')=>`<button type="button" data-lab="${txt(act)}" class="${cls}">${label}</button>`
 const external=(href,label,cls='textLink')=>`<a class="${cls}" href="${txt(href)}" target="_blank" rel="noopener noreferrer">${txt(label)} ${ui.icon('arrow-up-right',15)}</a>`
 const name=doi=>catalog.get(doi)?.title||doi
-const plainPaper=p=>({title:p.title,doi:p.doi,journal:p.journal,date:p.date,authors:p.authors})
+const plainPaper=p=>({title:p.title,doi:p.doi,journal:p.journal,date:p.date,authors:p.authors,venue:p.venue})
 const count=()=>fmt(stats.inputs+stats.outputs)
 const stateText=()=>ready?'ChatGPT 已连接':isMacLab?'未连接 ChatGPT':'公开版'
 const linkToLab=(doi='')=>localURL+'/#research'+(doi?'/'+encodeURIComponent(doi):'')
@@ -33,7 +34,13 @@ function openShelf(){
     req.onsuccess=()=>{
       db=req.result
       const all=db.transaction('papers').objectStore('papers').getAll()
-      all.onsuccess=()=>{for(const item of all.result)if(catalog.has(item.doi))shelf.set(item.doi,item);resolve()}
+      all.onsuccess=()=>{
+        for(const item of all.result){
+          if(item.paper)register([item.paper],catalog,oa)
+          if(catalog.has(item.doi))shelf.set(item.doi,item)
+        }
+        resolve()
+      }
       all.onerror=()=>reject(all.error)
     }
   })
@@ -57,7 +64,7 @@ async function connect(){
     const r=await fetch('/lab/status',{headers:{'X-Lab-Client':'studio'},cache:'no-store'})
     const status=await r.json()
     if(status.app!=='ActuarialLab')return
-    session=status.session;ready=status.ready;example=!!status.example;caseReady=!!status.case
+    session=status.session;ready=status.ready;example=!!status.example;caseReady=!!status.case;case4=!!status.case4
   }catch{}
 }
 async function post(route,body,signal){
@@ -66,7 +73,7 @@ async function post(route,body,signal){
     const error=await res.json().catch(()=>({}))
     throw new Error(error.error||(res.status===403?'本机服务已重启，请刷新后继续。':'请求失败，请重试。'))
   }
-  return ['pdf','typeset'].includes(route)?res.blob():res.json()
+  return ['pdf','typeset','reproduce'].includes(route)?res.blob():res.json()
 }
 function stop(){
   if(active){
@@ -131,7 +138,7 @@ function render(arg){
   ${!isMacLab?`<section class="localIntro"><div><h3>使用你的 ChatGPT 账号</h3>${localIntro(arg)}</div></section>`:!ready?`<div class="tip">未检测到 ChatGPT 登录。请在本机 Codex 登录后 ${b('check','重新检测','textLink')}。</div>`:''}
   <div class="labSteps">${['收集全文','逐页精读','理论选题','写作与评改'].map((s,i)=>`<span><b>0${i+1}</b> ${s}</span>`).join('')}</div>
   <div class="columns"><div class="panel researchList">
-    <div class="tabs">${b('catalog','四刊检索','tab') }${isMacLab?b('shelf','我的全文','tab'):''}</div>
+    <div class="tabs">${b('catalog','文献检索','tab') }${isMacLab?b('shelf','我的全文','tab'):''}</div>
     <div class="line researchSearch"><div class="search">${ui.icon('search',17)}<input type="search" id="labQuery" value="${txt(query)}" placeholder="题名、作者、主题或 DOI" aria-label="全文检索范围"></div>
     <select id="labJournal" aria-label="筛选来源期刊"><option value="">全部期刊</option>${Object.keys(journals).map(k=>`<option ${journal===k?'selected':''}>${k}</option>`).join('')}</select></div>
     <label class="checkline" id="oaOnly"><input type="checkbox" id="labOA" ${onlyOA?'checked':''}> 仅看有公开 PDF 线索的论文（${fmt(Object.keys(oa).length)}）</label>
@@ -145,7 +152,7 @@ function showList(){
   const saved=view==='shelf'
   $('#oaOnly').hidden=saved
   for(const k of ['shelf','catalog'])$('[data-lab="'+k+'"]')?.classList.toggle('active',k===view)
-  const filtered=papers.filter(p=>(!journal||p.journal===journal)&&(saved?shelf.has(p.doi):!onlyOA||oa[p.doi]))
+  const filtered=[...catalog.values()].filter(p=>(!journal||p.journal===journal)&&(saved?shelf.has(p.doi):!onlyOA||oa[p.doi]))
   const list=search(filtered,query)
   $('#labList').innerHTML=`<small>${fmt(list.length)} 篇 · 预印本及作者稿与正式版本可能有差异</small>`+
   (list.length?list.slice(0,shown).map(p=>{
@@ -165,7 +172,7 @@ function tray(){
   }
   const read=chosen.filter(d=>shelf.get(d)?.reading)
   $('#labTray').innerHTML=`<div class="line"><h3>本次研究</h3><small>${read.length} / ${chosen.length} 已精读</small></div>
-    ${!chosen.length?`<p class="tip">在四刊检索中选择 1–6 篇论文。可先获取公开版本，也可以导入手头的 PDF。</p>`:''}
+    ${!chosen.length?`<p class="tip">在文献检索中选择 1–6 篇论文。可先获取公开版本，也可以导入手头的 PDF。</p>`:''}
     ${chosen.map(doi=>{
       const item=shelf.get(doi)
       return `<div class="labRow"><div class="line"><div class="meta">${ui.journalTag(catalog.get(doi).journal)} ${item?item.pages.length+' 页 · '+txt(item.origin):sourceInfo(doi)}</div>${b('add:'+doi,'移除','plain')}</div><h4>S${chosen.indexOf(doi)+1} · ${txt(name(doi))}</h4>
@@ -196,7 +203,8 @@ async function attach(doi,file,origin){
   const words=name(doi).split(/[^a-zA-Z0-9]+/).filter(w=>w.length>3)
   if(!start.includes(fold(doi))&&words.filter(w=>start.includes(fold(w))).length<words.length*.55)
     throw new Error('文件内容与所选论文的题名或 DOI 未能对应，请核对后重新导入。')
-  await update(doi,{doi,pages,origin})
+  const paper=catalog.get(doi)
+  await update(doi,{doi,pages,origin,paper:paper?.journal==='EXT'?paper:undefined})
   if(paperSet.includes(doi)){paperSet=[];proposals=[]}
   persist()
 }
@@ -205,13 +213,13 @@ async function retrieve(doi,signal){
   const blob=await post('pdf',{doi},signal)
   await attach(doi,new File([blob],'paper.pdf'),oa[doi].source+' · '+oa[doi].version)
 }
-function showEvidence(doi,num=1){
+function showEvidence(doi,num=1,focus=null){
   const item=shelf.get(doi)
   if(!item)return ui.toast('尚未导入此篇全文。')
   const {reading,pages}=item
   if(num<1||num>pages.length)return ui.toast('无法定位到此页，请核对全文版本。')
   const page=pages[num-1]
-  const marks=(reading?.evidence||[]).filter(e=>e.page===num).sort((a,b)=>a.start-b.start)
+  const marks=focus?[focus]:(reading?.evidence||[]).filter(e=>e.page===num).sort((a,b)=>a.start-b.start)
   let pos=0,source=''
   for(const m of marks){
     if(m.start<pos)continue
@@ -225,9 +233,10 @@ function showEvidence(doi,num=1){
     <div class="line pagePick">${num>1?b('page:'+(num-1),'上一页'):'<span></span>'}
     <select id="labPage" data-doi="${txt(doi)}" aria-label="选择原文页码">${pages.map((_,i)=>`<option value="${i+1}" ${num===i+1?'selected':''}>第 ${i+1} 页 / ${pages.length}</option>`).join('')}</select>
     ${num<pages.length?b('page:'+(num+1),'下一页'):'<span></span>'}</div>
-    ${marks.map(m=>`<div class="evNote"><b>${txt(m.kind)}</b> ${txt(m.note)}</div>`).join('')}
+    ${focus?'':marks.map(m=>`<div class="evNote"><b>${txt(m.kind)}</b> ${txt(m.note)}</div>`).join('')}
     <div class="extracted">${source||'此页未提取到文字，请先做 OCR。'}</div>
     <div class="line"><small>按导入文件页序定位，数学符号及插图请核对原件。</small>${b('forget:'+doi,'删除全文','plain')}</div>`,true)
+  if(focus)$('#modal .extracted mark')?.scrollIntoView({block:'center'})
 }
 
 function openUpload(doi){
@@ -235,7 +244,7 @@ function openUpload(doi){
   file.dataset.doi=doi;file.value='';file.click()
 }
 async function execute(action,value){
-  if(active?.inline&&['read','fetch','check','erase','example','case','replace','draft','propose'].includes(action))
+  if(active?.inline&&['read','fetch','check','erase','example','case4','case','replace','draft','propose'].includes(action))
     return ui.toast('请先停止当前研究，再更改全文或开始新任务。')
   switch(action){
     case 'usage':info();return
@@ -261,6 +270,12 @@ async function execute(action,value){
       await update(value,null)
       if(paperSet.includes(value)){paperSet=[];proposals=[]}
       persist();$('#modal').close();refresh();return
+    case 'pin':{
+      const [page,start,end,key,...rest]=value.split(':'),doi=rest.join(':')
+      if(!shelf.get(doi)?.reading||(shelf.get(doi).reading.key??'')!==key)return ui.toast('精读版本已变化，请重新核对。')
+      showEvidence(doi,+page,{start:+start,end:+end})
+      return
+    }
     case 'evidence':showEvidence(value);return
     case 'page':showEvidence($('#labPage').dataset.doi,+value);return
     case 'read':{
@@ -286,7 +301,7 @@ async function execute(action,value){
         notify('比较模型假设，寻找反例和可检验的理论扩展…')
         return propose(seed,sources,ask('propose'))
       })
-      paperSet=[...chosen];selection=sources[0].paper.journal;persist();plans()
+      paperSet=[...chosen];selection=sources.find(s=>journals[s.paper.journal])?.paper.journal||'IME';persist();plans()
       $('#labPlans').scrollIntoView();return
     }
     case 'draft':{
@@ -295,8 +310,9 @@ async function execute(action,value){
       const body=await manuscript(opts)
       ui.newPaper(body,opts);return
     }
-    case 'case':{
-      const {doc,articles}=await post('case',{})
+    case 'case4':case 'case':{
+      const {doc,articles}=await post(action,{})
+      register(doc.study.external||[],catalog,oa)
       if(!ui.getDoc(doc.id)){
         for(const [i,item] of articles.entries()){
           const from=shelf.get(item.doi)
@@ -346,6 +362,7 @@ export const studio={
   get online(){return ready},
   study:x=>flow.study(x),
   clearStudy:id=>flow.forget(id),
+  bundle:result=>post('reproduce',{result}),
   pdf:body=>post('typeset',{body}),
   get local(){return isMacLab},
   get busy(){return !!active},
@@ -360,17 +377,21 @@ export const studio={
   async init(options){
     ui=options;papers=ui.data;catalog=ui.lookup
     await Promise.all([
-      fetch('./data/open_access.json').then(r=>r.json()).then(list=>{oa=list}).catch(()=>{}),
+      fetch('./data/open_access.json').then(r=>r.json()).then(list=>{Object.assign(oa,list)}).catch(()=>{}),
       connect(),
       isMacLab?openShelf().catch(()=>{}):null
     ])
     if(isMacLab)try{
+      register(ui.knownExternal(),catalog,oa)
       const state=JSON.parse(localStorage.getItem('apl-research-state')||'{}')
       chosen=(state.chosen||[]).filter(d=>catalog.has(d));stats=state.stats||stats;seed=state.seed||''
       proposals=state.proposals||[];paperSet=state.paperSet||[];selection=state.selection||''
     }catch{}
     flow=autopilot({...ui,papers,oa,shelf,localURL,local:isMacLab,ready:()=>ready,
-      badge,info,example,caseReady,stop,update,retrieve,busy:()=>!!active,process:processTask})
+      expand:(terms,seeds,signal)=>post('expand',{terms,seeds},signal),
+      scenarios:signal=>post('scenarios',{},signal),simulate:(plan,signal)=>post('simulate',{plan},signal),
+      register:rows=>register(rows,catalog,oa),
+      badge,info,example,caseReady,case4,stop,update,retrieve,busy:()=>!!active,process:processTask})
     document.addEventListener('click',e=>{
       const target=e.target.closest('[data-lab]')
       if(!target)return

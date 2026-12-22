@@ -47,5 +47,5 @@ export const doiLink=p=>'https://doi.org/'+encodeURI(p.doi).replaceAll('#','%23'
 export function bibtex(p){
   const clean=s=>s.replace(/[{}]/g,'').replace(/[&%_$#]/g,c=>'\\'+c)
   return '@article{'+p.journal+p.date.slice(0,4)+'_'+p.doi.split(/[./]/).pop().replace(/\W/g,'')+',\n'+
-    Object.entries({author:p.authors.join(' and '),title:'{'+clean(p.title)+'}',journal:journals[p.journal].name,year:p.date.slice(0,4),doi:p.doi}).map(([k,v])=>'  '+k+' = {'+(k==='author'?clean(v):v)+'}').join(',\n')+'\n}'
+    Object.entries({author:p.authors.join(' and '),title:'{'+clean(p.title)+'}',journal:journals[p.journal]?.name||clean(p.venue||''),year:p.date.slice(0,4),doi:p.doi}).map(([k,v])=>'  '+k+' = {'+(k==='author'?clean(v):v)+'}').join(',\n')+'\n}'
 }

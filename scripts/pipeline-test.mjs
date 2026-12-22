@@ -1,7 +1,8 @@
 // Run with node scripts/pipeline-test.mjs. The IO, research engine and all
 // articles are synthetic. No model, account, browser, network or disk writes.
 import assert from 'node:assert/strict'
-import {createJob, runPipeline} from '../pipeline.js'
+import {createJob, runPipeline, phases} from '../pipeline.js'
+import {insertSimulation, experimentPattern} from '../numerical.js'
 
 const topic = 'Claims reserving'
 const title = '# Reserving on a changing portfolio'
@@ -100,6 +101,7 @@ assert.throws(()=>createJob('   '))
 assert.throws(()=>createJob(topic,1,2))
 assert.throws(()=>createJob(topic,3,0))
 assert.throws(()=>createJob(topic,3,2,'unknown'))
+assert.equal(phases.length,7)
 
 {
   // One failed download and a paper with incomplete evidence require two substitutes.
@@ -109,7 +111,7 @@ assert.throws(()=>createJob(topic,3,2,'unknown'))
   io.shelf.set(ids[2],local)
   const job=await run()
   assert.equal(job.status,'done')
-  assert.equal(job.step,5)
+  assert.equal(job.step,phases.length-1)
   assert.equal(job.completed,2)
   assert.deepEqual(log.retrieved,[0,1,3,4])
   assert.equal(calls('read'),3)
@@ -348,4 +350,248 @@ for(const verdict of ['hold','conditional']){
   if(verdict==='conditional')assert.equal(result.doc.study.firstAssessment.title,'blocked')
 }
 
+// V4 uses the real external-ranking, adjustment, experiment and table
+// orchestration. Only the providers, files, model responses and Python IO
+// are mocked. Persist and restore each interrupted job independently.
+const narrower='Reserving with an unobserved inflation factor'
+const hint='inflation adjusted reserve'
+const core='## 2. Model\n\nA year-end payment of 100 increases with inflation.'
+const plan={scenario:'reserving',grid:[0,.01,.02,.03,.04],draws:2000,seed:42,
+  params:{payments:[100],interest:0,volatility:.2}}
+const scenario={title:'Outstanding claims',description:'A lognormal severity shock multiplies a payment.',
+  xLabel:'Annual inflation',yLabel:'Mean reserve',grid:'Increasing rates',limits:'Mock limits',
+  params:{payments:'Schedule',interest:'Interest rate',volatility:'Log SD'},example:plan}
+const simulation={plan,title:scenario.title,description:scenario.description,xLabel:scenario.xLabel,
+  yLabel:scenario.yLabel,rows:plan.grid.map(x=>({x,estimate:100.1*(1+x),baseline:100*(1+x),se:.45})),
+  draws:plan.draws,seed:plan.seed,runtime:'Python (mock)',checks:['Synthetic check'],
+  estimateLabel:'Monte Carlo mean',baselineLabel:'Exact value'}
+const link='The mean of the payment under a lognormal shock is compared to its exact value.'
+const expanded = i => ({
+  doi:'10.9999/expanded.'+i,title:'External reserves '+i,authors:['Other author '+i],
+  date:'2023-11-19',journal:'EXT',venue:'Synthetic Journal',via:'OpenAlex',
+  abstract:'Preliminary metadata only.',
+  oa:{url:'https://example.invalid/paper'+i+'.pdf',source:'Institutional archive',version:'Preprint'}
+})
+function setupV4({outcomes=['hold','advance'],register=true,explicitNext=true}={}) {
+  const base=setup({limit:2})
+  const {io,engine,log,state}=base
+  Object.assign(log,{queries:[],expansions:[],registrations:[],ranks:[],scrutiny:[],plans:[],catalogs:0})
+  io.oa={[ids[0]]:{url:'https://example.invalid/local0.pdf'},[ids[2]]:{url:'https://example.invalid/local2.pdf'}}
+  engine.discover=async (q,index,oa,ask)=>{
+    log.queries.push(q)
+    assert.equal(index,papers)
+    const i=q===topic?0:2
+    assert.deepEqual(await ask('local titles'),{ok:true})
+    return {terms:[i?'reserving with inflation':'claims reserving'],matches:papers.slice(i,i+2),
+      candidates:[papers[i]]}
+  }
+  io.expand=async(terms,seeds)=>{
+    const n=log.expansions.length
+    log.expansions.push({terms,seeds})
+    assert.ok(n<2,'a third search is not allowed')
+    assert.deepEqual(seeds.slice(0,2),ids.slice(2*n,2*n+2))
+    if (n===1) {
+      assert.ok(terms.includes(hint),'reformulated search must use the new keywords')
+      assert.ok(seeds.includes(expanded(0).doi),'first round should inform citation search')
+    }
+    return {papers:[expanded(n)],providers:['Crossref','OpenAlex'],warnings:['Test provider warning']}
+  }
+  if (register) io.register=rows=>log.registrations.push(rows.map(p=>p.doi))
+  io.retrieve=async doi=>{
+    assert.ok(io.oa[doi]?.url,'external full text was not registered')
+    log.retrieved.push(doi)
+    io.shelf.set(doi,article(doi))
+  }
+  io.scenarios=async()=>{
+    log.catalogs++
+    return {reserving:scenario}
+  }
+  io.simulate=async given=>{
+    assert.deepEqual(given,plan)
+    log.plans.push(given)
+    return structuredClone(simulation)
+  }
+  const ask=io.ask
+  io.ask=stage=>async prompt=>{
+    const raw=await ask(stage)(prompt)
+    if (!prompt.includes('\nINPUT_JSON\n')) return raw
+    const input=JSON.parse(prompt.split('\nINPUT_JSON\n')[1])
+    if (stage==='search') {
+      log.ranks.push(input.topic)
+      if (state.stopAtRanking) throw new Error('ranking interrupted')
+      assert.equal(input.records.length,3)
+      assert.equal(input.records[2].venue,expanded(0).venue)
+      return JSON.stringify({ranked:[3,1,2].map(id=>({id,reason:'Synthetic match '+id}))})
+    }
+    if (stage==='propose') {
+      assert.equal(input.direction,topic)
+      assert.ok(input.overlap)
+      return JSON.stringify({direction:narrower,terms:[hint]})
+    }
+    if (stage==='design') {
+      assert.equal(input.model,core)
+      assert.deepEqual(input.catalog.reserving.example,plan)
+      assert.equal(input.topic,log.queries.at(-1))
+      return JSON.stringify({plan,link})
+    }
+    throw new Error('Unexpected structured prompt '+stage)
+  }
+  engine.assess=async()=>assert.fail('V4 must use theorem scrutiny')
+  engine.scrutinize=async(q,sources,nearby,ask,prior)=>{
+    const n=log.scrutiny.length
+    const verdict=outcomes[n]
+    assert.ok(verdict,'unexpected assessment')
+    assert.equal(q,n?narrower:topic)
+    assert.equal(prior?.verdict,n?'hold':undefined)
+    assert.deepEqual(sources.map(s=>s.paper.doi),[expanded(n).doi,ids[n*2]])
+    assert.equal(sources[0].paper.venue,expanded(n).venue)
+    assert.ok(sources.every(s=>s.pages.length===s.reading.pageCount))
+    assert.deepEqual(nearby.map(p=>p.doi),[ids[n*2+1]],'metadata-only records are not full-text sources')
+    await ask('compare proofs')
+    const rows=sources.map((s,i)=>({
+      source:i+1,name:'Theorem 1',assumptions:'Finite mean',claim:'Claim '+i,
+      proof:'By linearity',delta:'Inflation stress',relation:verdict==='hold'?'等价':'实质差异',
+      statement:s.reading.evidence[0],argument:s.reading.evidence[1]
+    }))
+    const result={title:'Proposal '+n,comparison:'Synthetic comparison [S1, p. 1] [S2, p. 1]',
+      verdict,rows,gap:'Information structure',challenge:'Same proof?',plan:'Check a special case',
+      nextTopic:explicitNext?narrower:'',terms:[hint]}
+    log.scrutiny.push(result)
+    return result
+  }
+  engine.manuscript=async(params,ask,progress)=>{
+    assert.ok(['advance','conditional'].includes(params.assessment.verdict))
+    assert.equal(params.topic,log.queries.at(-1))
+    assert.equal(typeof params.experiment,'function')
+    if (!params.sections.core) {
+      await ask('derive core')
+      params.sections.core=core
+    }
+    progress('Writing example')
+    const experiment=await params.experiment(params.sections.core)
+    assert.deepEqual(experiment,{...simulation,link})
+    if (state.stopAfterExperiment) throw new Error('application interrupted')
+    await ask('write application')
+    log.drafts.push(params.topic)
+    return insertSimulation(draft+'\n\n'+core+'\n\n## 4. Application\n\nStress test.\n\n## 5. Limits',experiment)
+  }
+  return base
+}
+
+{
+  const {run,log,calls}=setupV4()
+  const result=await run()
+  assert.equal(result.status,'done')
+  assert.equal(result.step,phases.length-1)
+  assert.deepEqual(log.queries,[topic,narrower])
+  assert.deepEqual(log.ranks,[topic,narrower])
+  assert.deepEqual(log.scrutiny.map(x=>x.verdict),['hold','advance'])
+  assert.equal(result.history.length,1)
+  assert.equal(result.history[0].topic,topic)
+  assert.deepEqual(result.history[0].read.map(r=>r.doi),[expanded(0).doi,ids[0]])
+  assert.equal(result.direction,narrower)
+  assert.equal(result.doc.topic,narrower)
+  assert.equal(result.doc.study.originalTopic,topic)
+  assert.deepEqual(result.doc.study.history,result.history)
+  assert.deepEqual(result.doc.study.searchLog.warnings,['Test provider warning'])
+  assert.deepEqual(result.doc.study.searchLog.providers,['Crossref','OpenAlex'])
+  assert.deepEqual(result.doc.study.external.map(p=>p.doi),[expanded(0).doi,expanded(1).doi])
+  assert.ok(result.external.every(p=>!('abstract' in p)))
+  assert.ok(log.registrations.some(dois=>dois.includes(expanded(1).doi)))
+  assert.deepEqual(log.drafts,[narrower])
+  assert.deepEqual(result.doc.refs,[expanded(1).doi,ids[2]])
+  assert.equal(result.doc.journal,papers[2].journal,'use the first native journal, not EXT')
+  assert.deepEqual(log.plans,[plan])
+  assert.equal(log.catalogs,1)
+  assert.equal(calls('design'),1)
+  assert.deepEqual(result.doc.study.experiment,{...simulation,link})
+  assert.deepEqual(log.reviewed,result.doc.versions.slice(0,2).map(v=>v.body))
+  assert.equal(result.completed,2)
+  assert.equal(result.doc.versions.length,3)
+  const blocks=result.doc.versions.map(v=>v.body.match(experimentPattern))
+  assert.equal(blocks[0].length,1)
+  assert.match(blocks[0][0],/100\.1/)
+  assert.match(blocks[0][0],/seed 42/)
+  assert.deepEqual(blocks[1],blocks[0])
+  assert.deepEqual(blocks[2],blocks[0])
+}
+
+{
+  const {run,log,calls}=setupV4({outcomes:['hold','hold'],explicitNext:false})
+  const result=await run()
+  assert.equal(result.status,'hold')
+  assert.equal(result.history.length,1)
+  assert.equal(result.assessment.verdict,'hold')
+  assert.equal(result.doc,undefined)
+  assert.equal(result.experiment,undefined)
+  assert.deepEqual(log.queries,[topic,narrower])
+  assert.equal(log.expansions.length,2)
+  assert.equal(log.catalogs,0)
+  assert.equal(calls('propose'),3,'two comparisons and one explicit reformulation')
+  for (const stage of ['draft','design','review','revise']) assert.equal(calls(stage),0)
+  await run(result)
+  assert.equal(log.expansions.length,2)
+}
+
+{
+  // Restoring the second query must not lose the first failed direction,
+  // rerank that old pool or reinstate its papers as manuscript references.
+  const {run,state,io,log,saved}=setupV4()
+  const expand=io.expand
+  io.expand=async (terms,seeds)=>{
+    const result=await expand(terms,seeds)
+    if (terms.includes(hint)) state.stopAtRanking=true
+    return result
+  }
+  await assert.rejects(run(),/ranking interrupted/)
+  const next=saved()
+  assert.equal(next.history[0].assessment.verdict,'hold')
+  assert.equal(next.direction,narrower)
+  assert.equal(next.query.external[0].doi,expanded(1).doi)
+  assert.deepEqual(next.read,[])
+  state.stopAtRanking=false
+  const final=await run(next)
+  assert.deepEqual(log.queries,[topic,narrower])
+  assert.deepEqual(log.ranks,[topic,narrower,narrower])
+  assert.equal(log.expansions.length,2)
+  assert.equal(final.status,'done')
+  assert.deepEqual(final.doc.refs,[expanded(1).doi,ids[2]])
+}
+
+{
+  // Resume first from the remote-query checkpoint, then from the simulation
+  // checkpoint, then from a saved review. Neither search nor simulation repeats.
+  const {state,run,saved,log,calls,io}=setupV4({outcomes:['conditional'],register:false})
+  state.stopAtRanking=true
+  await assert.rejects(run(),/ranking interrupted/)
+  const queried=saved()
+  assert.equal(queried.query.external[0].doi,expanded(0).doi)
+  state.stopAtRanking=false
+  state.stopAfterExperiment=true
+  delete io.oa[expanded(0).doi]
+  await assert.rejects(run(queried),/application interrupted/)
+  const checkpoint=saved()
+  assert.deepEqual(checkpoint.experiment,{...simulation,link})
+  assert.equal(checkpoint.sections.core,core)
+  assert.equal(checkpoint.assessment.verdict,'conditional')
+  assert.equal(checkpoint.doc,undefined)
+  state.stopAfterExperiment=false
+  state.quota='revise'
+  await assert.rejects(run(checkpoint),/额度不足/)
+  const pending=saved()
+  assert.equal(pending.pending,true)
+  assert.equal(pending.doc.versions.length,1)
+  state.quota=''
+  const done=await run(pending)
+  assert.equal(done.status,'done')
+  assert.equal(done.completed,2)
+  assert.equal(log.expansions.length,1)
+  assert.equal(log.queries.length,1)
+  assert.equal(log.scrutiny.length,1)
+  assert.equal(log.retrieved.length,2)
+  assert.equal(log.plans.length,1)
+  assert.equal(calls('design'),1)
+  assert.equal(calls('draft'),2)
+  assert.equal(calls('review'),2)
+}
 console.log('Pipeline checks passed. All operations used synthetic data and mock engines.')

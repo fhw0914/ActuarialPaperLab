@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { toLatex } from '../latex.js'
+import { simulationBlock } from '../numerical.js'
 
 const article = String.raw`# Pricing $X_t$ under a 2% loading & finite limits
 
@@ -59,15 +60,55 @@ assert.equal(toLatex(article.replace(/\n/g,'\r\n')),tex)
 assert.equal(toLatex(article.replace('[S1, p. 4, ¶2]','$& $&')),tex)
 assert.match(toLatex('A [S2, p. 1, ¶1] [S2, p. 1, ¶2]'),/¶1\] \[S2, p\. 1, ¶2\]/)
 
+const simulation = simulationBlock({
+  plan:{scenario:'paired'},title:'A & B at a 5% benchmark',link:'Two hypothetical contracts.',
+  description:'Both estimates share the same samples.',runtime:'Python',seed:12,draws:20000,
+  xLabel:'Exposure',yLabel:'Difference',
+  rows:Array.from({length:21},(_,i)=>({
+    x:1e-12 + i * 1e-23, estimate:(i-10)*1.234567e-12, baseline:1e-13, se:5e-14, pairedSE:1e-15
+  }))
+}).replace('Paired SE','PairedMonteCarloStandardError')
+const plotted = toLatex('# Numerical comparison\n\n'+simulation+'\n\n## 5. Discussion\n\nEnd.')
+assert.ok(!plotted.includes('actuarial-simulation'))
+assert.ok(plotted.includes('\\subsection*{Monte Carlo experiment}'))
+const boxes = [...plotted.matchAll(/\\begin\{minipage\}([\s\S]+?)\\end\{minipage\}/g)].map(m=>m[1])
+assert.equal(boxes.length,2)
+assert.equal(plotted.match(/\\end\{minipage\}/g).length,2)
+assert.match(boxes[0],/Table 1\..*5\\% benchmark[\s\S]*\\begin\{tabularx\}[\s\S]*\\end\{tabularx\}/)
+assert.match(boxes[0],/\\allowbreak\{\}/)
+assert.ok(boxes[0].includes('1.00000000001e-12'))
+assert.match(boxes[1],/\\begin\{picture\}[\s\S]*\\end\{picture\}[\s\S]*Figure 1\./)
+assert.equal(boxes[1].match(/\\textbullet/g).length,21)
+assert.ok(!/\\(?:includegraphics|input|write|circle)\b|Infinity|NaN/.test(plotted))
+assert.ok(!toLatex(simulation.replace('1.00000000001e-12','NaN')).includes('\\begin{picture}'))
+assert.ok(!toLatex(simulation.replaceAll(/<!--.*-->/g,'')).includes('\\begin{picture}'))
+const unsafe = toLatex(simulation.replace('Figure 1.', 'Figure 1. \\end{minipage}\\input{bad}')
+  .replace('PairedMonteCarloStandardError','\\write18{unsafe}').replace('A & B','\\end{document}'))
+assert.ok(!/\\(?:input|write|includegraphics)\b/.test(unsafe))
+assert.equal(unsafe.match(/\\end\{minipage\}/g).length,2)
+assert.equal(unsafe.match(/\\end\{document\}/g).length,1)
+const pool = simulationBlock({
+  plan:{scenario:'pool'},title:'Gain',link:'Two states.',description:'Fixed contract.',
+  runtime:'Python',seed:12,draws:10000,xLabel:'Weight',yLabel:'Gain',
+  rows:[0,1].map(x=>({x,estimate:2.25,baseline:2.25,se:0}))
+})
+const constant = toLatex(pool)
+assert.ok(constant.includes('{4}{R}'))
+assert.equal(constant.match(/\\begin\{picture\}/g).length,1)
+assert.equal(constant.match(/\\end\{picture\}/g).length,1)
+assert.ok(!/Infinity|NaN/.test(constant))
+assert.ok(!toLatex(pool.replace('| 0 | 2.25','| \\input{bad} | 2.25')).includes('\\begin{picture}'))
+
 if (process.argv.includes('--compile')) {
-  const tmp = fileURLToPath(new URL('../.local/',import.meta.url))
+  const tmp = fileURLToPath(new URL('../.local/V4/tex-test/',import.meta.url))
   mkdirSync(tmp,{recursive:true})
   const dir = mkdtempSync(tmp + 'tex-')
   try {
-    for (const manuscript of [tex, escaped]) {
+    for (const manuscript of [tex, escaped, plotted, constant]) {
       writeFileSync(dir + '/paper.tex', manuscript)
       const result = spawnSync('tectonic',['--untrusted','-C','paper.tex'],{cwd:dir,encoding:'utf8',timeout:30000})
       assert.equal(result.status,0,result.error?.message ?? result.stderr)
+      if ([plotted,constant].includes(manuscript)) assert.doesNotMatch(result.stderr,/Overfull|Missing character|not representable/i)
       assert.equal(readFileSync(dir+'/paper.pdf').subarray(0,5).toString(),'%PDF-')
     }
   } finally {
