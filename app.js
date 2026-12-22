@@ -34,7 +34,7 @@ function shell(){
     <nav id="nav">${Object.keys(labels).slice(0,6).map(k=>`<a href="#${k}" ${current===k?'aria-current="page"':''}>${labels[k]}</a>`).join('')}</nav>
     <div class="tools">${btn('settings',icon('settings',20),'round','模型设置')}<span class="divider"></span>
     <a class="mydocs ${page==='docs'?'on':''}" href="#docs">${icon('folder-closed',18)} 我的稿件</a>${btn('menu',icon('menu',23),'round mobileMenu','导航菜单')}</div></div>`
-  $('#footer').innerHTML=`<div class="wrap line foot"><span>ActuarialLab <small>v4.0</small></span><div>${btn('about','数据与使用说明','plain')}${link('https://github.com/fhw0914/ActuarialPaperLab','GitHub')}</div></div>`
+  $('#footer').innerHTML=`<div class="wrap line foot"><span>ActuarialLab <small>v5.0</small></span><div>${btn('about','数据与使用说明','plain')}${link('https://github.com/fhw0914/ActuarialPaperLab','GitHub')}</div></div>`
   document.title=labels[page]+' · ActuarialLab 精算论文工作台'
 }
 function card(k,i){
@@ -607,9 +607,16 @@ async function handle(action,v){
     case 'studyMD':{
       const {assessment:a,read}=d.study
       const out=['# '+a.title,a.verdict==='hold'?'现有证据不足或已有研究覆盖':a.verdict==='conditional'?'有条件的理论扩展，优先权待查':'有限证据下的候选理论扩展，优先权待查',a.comparison,a.gap,a.challenge,a.plan]
-      for(const step of [...(d.study.history||[]),d.study]){
-        if(step.topic)out.push('## 原选题',step.topic,step.assessment.challenge)
-        if(step.searchLog)out.push('## 近邻排序',...step.searchLog.ranking.map(({doi,reason},i)=>(i+1)+'. '+doi+' · '+reason))
+      if(d.study.originalTopic)out.push('## 起始方向',d.study.originalTopic)
+      for(const [n,step] of [...(d.study.history||[]),d.study].entries()){
+        out.push('## 第 '+(n+1)+' 轮查新',step.direction||step.topic||step.assessment.title,
+          '检索词 · '+(step.terms||[]).join(' / '),step.assessment.challenge)
+        const c=step.critique,l=step.searchLog
+        if(c)out.push('### 独立复核 · '+(c.verdict==='pass'?'通过':'需调整'),c.reason,c.contribution,c.counterexample)
+        if(l)out.push('### 近邻排序',l.total+' 条候选'+(l.freshCount!=null?' · 新入围 '+l.freshCount+' 篇':''),
+          ...(l.warnings||[]),...l.ranking.map(({doi,reason},i)=>(i+1)+'. '+doi+' · '+reason))
+        if(step.skipped?.length)out.push('### 未能核验的全文',...step.skipped.map(r=>r.doi+' · '+r.reason))
+        out.push('### 本轮全文与证据位置',...step.read.map(({doi,pages,count},i)=>'S'+(i+1)+' · '+doi+' · '+pages+' 页 · '+count+' 条摘录'))
         for(const r of step.assessment.rows||[])out.push('### '+step.read[r.source-1].doi+' · '+r.name+' · '+r.relation,
           r.assumptions,r.claim+' (p. '+r.statement.page+')',r.proof+' (p. '+r.argument.page+')',r.delta)
       }

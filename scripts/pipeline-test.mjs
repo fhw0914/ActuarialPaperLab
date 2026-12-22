@@ -21,6 +21,7 @@ const evidence = (doi,pages) => ({
 
 function setup({count=5,limit=3,rounds=2,journal='',verdict='advance',missing=[],incomplete=[]}={}) {
   const job = createJob(topic,limit,rounds,journal)
+  job.version=4 // Resume legacy jobs with the previous decision rules.
   const log = {calls:[],retrieved:[],snapshots:[],reviewed:[],revised:[],assess:[],drafts:[]}
   const state = {pause:false,quota:'',noIssues:false,shorten:false}
   const io = {

@@ -1,5 +1,5 @@
 """Anonymous discovery by keywords and DOI only. No user documents or API keys."""
-from concurrent.futures import ThreadPoolExecutor, wait
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout, wait
 import datetime
 import html
 import json
@@ -17,6 +17,8 @@ else:
 
 _ALEX = "api.openalex.org"
 _CROSS = "api.crossref.org"
+_CITING = "OpenAlex · 引用种子论文"
+_REFERENCES = "OpenAlex · 种子论文的参考文献"
 _FIELDS = "id,doi,title,publication_date,authorships,primary_location,locations,type,is_retracted"
 _POOL = ThreadPoolExecutor(max_workers=3, thread_name_prefix="bibliography")
 _ALEX_LOCK = threading.Lock()
@@ -95,7 +97,8 @@ def _alex(filters, count=85):
     with _ALEX_LOCK:
         time.sleep(max(0, _NEXT_ALEX - time.monotonic()))
         _NEXT_ALEX = time.monotonic() + 1.2
-    return _query(_ALEX, {"filter":filters, "select":_FIELDS, "per_page":count})["results"]
+    fields = _FIELDS + (",referenced_works_count" if filters.startswith("doi:") else "")
+    return _query(_ALEX, {"filter":filters, "select":fields, "per_page":count})["results"]
 
 
 def _cross(terms):
@@ -104,13 +107,20 @@ def _cross(terms):
                            "select":"DOI,title,author,container-title,published", "rows":32})["message"]["items"]
 
 
-def _citing(seeds):
-    records = _alex("doi:"+"|".join(seeds),len(seeds))
-    ids = [x["id"].rsplit("/",1)[-1] for x in records if re.fullmatch(r"https://openalex.org/W\d+", x.get("id",""))]
-    if not ids:
+def _seed_metadata(seeds):
+    records = [r for r in _alex("doi:"+"|".join(seeds),len(seeds))
+               if isinstance(r,dict) and re.fullmatch(r"https://openalex.org/W[0-9]{1,18}", str(r.get("id","")))
+               and str(r.get("doi","")).lower().removeprefix("https://doi.org/") in seeds]
+    if not records:
         raise ValueError("未匹配到种子文献")
-    # IDs returned by OpenAlex are used only on that same API.
-    return records + _alex("cites:"+"|".join(ids)+",is_oa:true,type:article|preprint|conference-paper",70)
+    return records
+
+
+def _warning(via,exc):
+    reason=str(exc) if re.fullmatch(r"HTTP \d{3}|未匹配到种子文献|检索响应过大",str(exc)) else "连接或响应异常"
+    if isinstance(exc,(TimeoutError,FutureTimeout)):
+        reason = "连接超时"
+    return via+" 检索未完成（"+reason+"）。"
 
 
 def _clean(s, limit=400):
@@ -204,9 +214,14 @@ def _score(paper,phrases,context):
             relevance=max(relevance,8+len(phrase))
         elif set(phrase).issubset(words):
             relevance=max(relevance,6+len(phrase))
-    if not relevance:
-        return 0
     text=paper["venue"]+" "+paper["title"]
+    graph=paper["via"] in (_CITING,_REFERENCES)
+    if not relevance:
+        # Older references may use different names for the same model.
+        # Require both a subject match and at least two substantive words.
+        if not graph or not _DOMAIN.search(text) or len(set(words) & context["keywords"])<2:
+            return 0
+        relevance=5
     # Shorter anchors have many non-actuarial meanings. Prefer nearby titles
     # that retain the original query's distinguishing conditions and peril.
     if "risk sharing" in context["anchors"] and not re.search(r"actuar|insur|annuit|pension",text,re.I):
@@ -214,7 +229,7 @@ def _score(paper,phrases,context):
             return 0
     overlap=len(set(words) & context["specific"])
     insurance=bool(re.search(r"actuar|insur|annuit|pension|ratemaking|claims? reserv",text,re.I))
-    return (relevance+4*("oa" in paper)+2*bool(_DOMAIN.search(text))+3*insurance+min(5,overlap)
+    return (relevance+4*("oa" in paper)+2*bool(_DOMAIN.search(text))+3*insurance+min(5,overlap)+2*graph
             + (paper["venue"] not in {"arXiv","SSRN"}) + .1*min(10,max(0,int(paper["date"][:4])-2015)))
 
 
@@ -248,21 +263,38 @@ def expand(terms,seeds):
              "anchors":short+terms}
     terms+=short
     phrases=[_words(t) for t in terms]
+    context["keywords"]=set(_words(" ".join(terms)))-_BROAD
     local=json.loads((oa.ROOT/"data"/"papers.json").read_text(encoding="utf-8"))
     local_dois={p["doi"] for p in local}
     local_titles={" ".join(_words(p["title"])) for p in local}
     known=json.loads(oa.INDEX.read_text(encoding="utf-8"))
     query="title.search:"+" OR ".join('"'+t+'"' for t in terms)+",type:article|preprint|conference-paper"
+    deadline=time.monotonic()+_DEADLINE
     jobs={
         "OpenAlex · 公开研究":_POOL.submit(_alex,query+",is_oa:true"),
         "Crossref":_POOL.submit(_cross,cross_terms),
         "OpenAlex · arXiv":_POOL.submit(_alex,query+",locations.source.id:S4306400194"),
     }
-    if seeds:
-        jobs["OpenAlex · 引用种子论文"]=_POOL.submit(_citing,seeds)
-    done,_=wait(jobs.values(),timeout=_DEADLINE)
     providers,warnings=[],[]
+    seed_rows=[]
+    if seeds:
+        # Follow one edge in either direction. Never follow a URL from the
+        # metadata. Forward and backward lookups share the same time budget,
+        # but failure on one side does not lose results from the other.
+        lookup=_POOL.submit(_seed_metadata,seeds)
+        try:
+            seed_rows=lookup.result(timeout=max(0,deadline-time.monotonic()))
+            ids="|".join(dict.fromkeys(r["id"].rsplit("/",1)[-1] for r in seed_rows))
+            types=",type:article|preprint|conference-paper"
+            jobs[_CITING]=_POOL.submit(_alex,"cites:"+ids+types,70)
+            if any(r.get("referenced_works_count") for r in seed_rows):
+                jobs[_REFERENCES]=_POOL.submit(_alex,"cited_by:"+ids+types,80)
+        except Exception as exc:
+            lookup.cancel()
+            warnings.append(_warning("OpenAlex · 种子论文匹配",exc))
+    done,_=wait(jobs.values(),timeout=max(0,deadline-time.monotonic()))
     records={}
+    batches=[("OpenAlex · 种子论文",seed_rows)]
     for via,future in jobs.items():
         if future not in done:
             future.cancel()
@@ -273,12 +305,11 @@ def expand(terms,seeds):
             if not isinstance(rows,list):
                 raise ValueError
         except Exception as exc:
-            reason=str(exc) if re.fullmatch(r"HTTP \d{3}|未匹配到种子文献|检索响应过大",str(exc)) else "连接或响应异常"
-            if isinstance(exc, TimeoutError):
-                reason = "连接超时"
-            warnings.append(via+" 检索未完成（"+reason+"）。")
+            warnings.append(_warning(via,exc))
             continue
         providers.append(via)
+        batches.append((via,rows))
+    for via,rows in batches:
         for raw in rows:
             try:
                 p=_paper(raw,via)
@@ -294,12 +325,13 @@ def expand(terms,seeds):
             score=_score(p,phrases,context)
             if not score and not (doi in seeds and "oa" in p):
                 continue
-            if doi not in records or score>records[doi][0]:
+            if doi not in records or ("oa" in p,score) > ("oa" in records[doi][1],records[doi][0]):
                 records[doi]=(score,p)
-    papers=[]
+    distinct=[]
     seen_titles=set()
     seen_urls=set()
-    for _,p in sorted(records.values(),key=lambda item:(item[0],item[1]["date"]),reverse=True):
+    ranked=sorted(records.values(),key=lambda item:(item[0],item[1]["date"]),reverse=True)
+    for _,p in ranked:
         title=" ".join(_words(p["title"]))
         url=p.get("oa",{}).get("url")
         if title in seen_titles or (url and url in seen_urls):
@@ -307,8 +339,15 @@ def expand(terms,seeds):
         seen_titles.add(title)
         if url:
             seen_urls.add(url)
-            oa._register(p["doi"],p["oa"])
-        papers.append(p)
-        if len(papers)==45:
-            break
+        distinct.append(p)
+    # Reserve a few slots for closely related papers in each direction
+    # even without a public PDF. An unread result may still defeat novelty.
+    keep=set()
+    for via in (_CITING,_REFERENCES):
+        keep.update([p["doi"] for p in distinct if p["via"]==via][:3])
+    keep.update([p["doi"] for p in distinct if p["doi"] not in keep][:45-len(keep)])
+    papers=[p for p in distinct if p["doi"] in keep]
+    for paper in papers:
+        if "oa" in paper:
+            oa._register(paper["doi"],paper["oa"])
     return {"papers":papers,"providers":providers,"warnings":warnings}

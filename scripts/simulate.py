@@ -18,12 +18,35 @@ import sys
 
 _MAX_WORK = 2_000_000
 _DEFAULT_DRAWS = 50_000
+_RAMP_DRAWS = 100_000
 _MEAN = (100, .01, 1e8, "Exponential mean claim, monetary units")
 _LOADING = (.2, .01, 2, "Premium loading as a decimal")
 _INTEREST = (.03, 0, .5, "Fixed annual effective interest rate as a decimal")
 _PAYMENT = ([100, 80, 50, 30, 10], 0, 1e8,
             "1 to 40 year-end payments in today's monetary units, at least one positive. Each amount")
 _SPEC = {
+    "capped": (
+        "Scaled risk cost of smoothing a capped layer at a loss atom",
+        "X has mass 1/4 at 1/2 and otherwise is uniform on [0,1]. Use g(s)=2s-s^2, "
+        "indemnity cap ell/K and pure premium ell/(2K). With y=K(t-1/2), compare the centered "
+        "tent min(1,max(0,R-|y|)), R=sqrt(ell) up to ell=1 and (ell+1)/2 thereafter, "
+        "with full marginal cover for |y|<ell/2. Both contracts start at zero. The response "
+        "is K squared times their difference in retained distortion risk. Integration uses "
+        "a shared uniform quantile of absolute distance under the two normalized marginal "
+        "covers, with path value ell times the difference in c(r)=3r/16+9r^2/(16K).",
+        "Scaled indemnity cap ell", "Scaled excess retention risk",
+        [.25, .5, .75, 1, 1.25, 1.5, 2, 3, 4], .001, 4,
+        {"K": (32, 5, 100000, "Marginal slope bound in inverse normalized loss units")}),
+    "ramp": (
+        "Risk cost of smoothing a stop-loss treaty",
+        "One loss is uniform on [0,1] in monetary units. At pure premium B, compare the candidate "
+        "marginal indemnity clip(K(t-a),0,1) with the unrestricted stop-loss at d=1-sqrt(2B). "
+        "Both indemnities vanish at zero. Under distortion g(s)=2s-s^2, the cost is the mean "
+        "excess retention under the ramp. Each path subtracts the ramp indemnity from the stop-loss "
+        "indemnity at the same maximum of two independent losses.",
+        "Lipschitz bound K (per monetary unit)", "Excess retention risk (monetary units)",
+        [.5, 1, 2, 3, 4, 6, 8, 12, 20], .001, 1000,
+        {"B": (.125, 1e-8, .49999999, "Pure premium budget in monetary units")}),
     "pool": (
         "Diversification gain in a four-member mutual pool",
         "Conditional on activation, P_r mixes P_0 and its member-1/2 swap P_1 with weights 1-r and r. "
@@ -91,10 +114,11 @@ def catalog():
             rules += " Capital times loading / ((1+loading) times mean) cannot exceed 10."
         result[name] = {
             "title": title, "description": desc, "xLabel": x, "yLabel": y, "grid": rules,
-            "params": {k: f"{d} in [{a:g}, {b:g}]." for k, (_, a, b, d) in params.items()},
+            "params": {k: f"{d} in [{a:.10g}, {b:.10g}]." for k, (_, a, b, d) in params.items()},
             "limits": "Integer draws 1000 to 200000 per point, at most 2000000 across the grid. "
                       "Integer seed 0 to 4294967295. Only the fields shown in example are accepted.",
-            "example": {"scenario": name, "grid": list(grid), "draws": _DEFAULT_DRAWS, "seed": 2026,
+            "example": {"scenario": name, "grid": list(grid), "seed": 2026,
+                        "draws": _RAMP_DRAWS if name == "ramp" else _DEFAULT_DRAWS,
                         "params": {k: deepcopy(spec[0]) for k, spec in params.items()}}
         }
     return result
@@ -113,7 +137,8 @@ def _normalize(plan):
     name = plan.get("scenario")
     if type(name) is not str or name not in _SPEC:
         raise ValueError("没有与方案匹配的模拟场景")
-    draws = _number(plan.get("draws", _DEFAULT_DRAWS), 1000, 200000, "draws", True)
+    default_draws = _RAMP_DRAWS if name == "ramp" else _DEFAULT_DRAWS
+    draws = _number(plan.get("draws", default_draws), 1000, 200000, "draws", True)
     seed = _number(plan.get("seed", 2026), 0, 2**32 - 1, "seed", True)
     default_grid, lo, hi, spec = _SPEC[name][4:]
     grid = plan.get("grid", default_grid)
@@ -167,6 +192,83 @@ class _Moments:
 def _check(condition):
     if not condition:
         raise ArithmeticError("未通过数值一致性校验")
+
+
+def _ramp_parts(k, a):
+    # Intersect the increasing segment with [0,1]. A negative a means a
+    # positive initial marginal payment, never a positive indemnity at zero.
+    lo, hi = max(0., a), min(1., a + 1/k)
+    initial = max(0., -k*a)
+    w = hi-lo
+    at_hi = w*(initial + k*w/2)
+    # Integrate I(x) over the increasing segment and the unit-slope tail.
+    premium = w*w*(initial/2 + k*w/6) + (1-hi)*(at_hi + (1-hi)/2)
+    return premium, lo, hi, initial, at_hi
+
+
+def _ramp_contract(k, budget, d):
+    # Premium decreases from 1/2 to zero on [-1/K, 1]. The root can lie on
+    # either side of zero and the upper clipping point can be outside [0,1].
+    left, right = -1/k, 1.
+    for _ in range(80):
+        a = (left+right)/2
+        if a == left or a == right:
+            break
+        if _ramp_parts(k,a)[0] > budget:
+            left = a
+        else:
+            right = a
+    a = (left+right)/2
+    premium, lo, hi, initial, at_hi = _ramp_parts(k,a)
+    _check(0 <= lo < hi <= 1 and 0 <= initial <= 1 and abs(premium-budget) <= 2e-14)
+
+    def marginal(t):
+        if hi < 1 and t >= hi:
+            return 1.
+        return min(1., max(0., k*(t-a)))
+
+    # With the same premium, subtract (1+d) times the premium difference
+    # from the integral weighted by P(max(X1,X2)>t)=1-t^2. The remaining
+    # integrand is nonnegative, avoiding cancellation near the stop-loss.
+    def cost(t):
+        return (1-t)*(t-d)*((t>d)-marginal(t))
+
+    # The one-panel Simpson identity integrates each cubic piece exactly.
+    cuts = sorted({0., lo, hi, d, 1.})
+    def integrate(f):
+        return fsum((v-u)*(f(u)+4*f((u+v)/2)+f(v))/6 for u,v in zip(cuts,cuts[1:]))
+
+    _check(abs(integrate(lambda t: (1-t)*marginal(t))-budget) <= 2e-14)
+    exact = integrate(cost)
+    return a, premium, lo, hi, initial, at_hi, exact
+
+
+def _ramp(rng, plan, checks):
+    budget = plan["params"]["B"]
+    d = (1-2*budget)/(1+sqrt(2*budget))  # 1-sqrt(2B), stable near B=1/2
+    _check(abs((1-d)**2/2-budget) <= 2e-14)
+    maxima = [max(rng.random(),rng.random()) for _ in range(plan["draws"])]
+    rows = []
+    for k in plan["grid"]:
+        a, premium, lo, hi, initial, at_hi, exact = _ramp_contract(k,budget,d)
+        stats = _Moments()
+        for m in maxima:
+            if m <= lo:
+                ceded = 0.
+            elif m < hi:
+                width = m-lo
+                ceded = width*(initial + k*width/2)
+            else:
+                ceded = at_hi + (m-hi)
+            stats.add(max(0., m-d)-ceded)
+        rows.append(dict(stats.row(k,exact), a=a, d=d, budgetCheck=premium))
+    _check(all(b["baseline"] <= a["baseline"] + 2e-14 for a,b in zip(rows,rows[1:])))
+    checks.extend([
+        "Both pure premiums match B within 2e-14 monetary units. The ramp offset may be negative.",
+        "Piecewise polynomial integration gives a nonnegative cost that does not increase with K.",
+        "The paired differences can have either sign. Sampling noise can reverse the order of nearby estimates."
+    ])
+    return rows
 
 
 # Conditional activation law in the four-member example. Each base ticket
@@ -336,7 +438,32 @@ def _pricing(rng, plan, checks):
     return [m.row(x,(1+p["loading"])*p["mean"]*x) for x,m in zip(grid,stats)]
 
 
-_RUN = {"pool": _pool, "reinsurance": _reinsurance, "ruin": _ruin,
+def _capped(rng, plan, checks):
+    k = plan["params"]["K"]
+    draws = [rng.random() for _ in range(plan["draws"])]
+    rows = []
+    for ell in plan["grid"]:
+        # Normalized tent = convolution of centered uniforms of widths a,b.
+        a = min(1., sqrt(ell))
+        b = ell/a
+        radius = (a+b)/2
+        _check(radius <= k/2 and abs(a*b-ell) < 1e-12)
+        first = b/4+a*a/(12*b)-ell/4
+        second = (a*a+b*b-ell*ell)/12
+        limit = ell*3*first/16
+        exact = limit+ell*9*second/(16*k)
+        moments = _Moments()
+        for u in draws:
+            r = b*u/2 if u < 1-a/b else radius-sqrt(ell*(1-u))
+            r0 = ell*u/2
+            moments.add(ell*(r-r0)*(3/16+9*(r+r0)/(16*k)))
+        rows.append(dict(moments.row(ell,exact), limit=limit, cap=ell/k,
+                         premium=ell/(2*k), halfWidth=radius/k, peak=a))
+    checks.append("Each layer is supported in [0,1]. Symmetry fixes both premiums at half the cap.")
+    return rows
+
+
+_RUN = {"capped": _capped, "ramp": _ramp, "pool": _pool, "reinsurance": _reinsurance, "ruin": _ruin,
         "annuity": _annuity, "reserving": _reserving, "pricing": _pricing}
 
 
@@ -355,8 +482,10 @@ def simulate(plan):
     checks = []
     rows = _RUN[name](random.Random(plan["seed"]), plan, checks)
     _check(len(rows) == len(plan["grid"]))
-    _check(all(isfinite(r[k]) and r[k] >= 0 for k in ("estimate","baseline","se") for r in rows))
-    if name != "pool":
+    _check(all(isfinite(r[k]) for k in ("estimate","baseline","se") for r in rows))
+    _check(all(r["baseline"] >= 0 and r["se"] >= 0 and (name == "ramp" or r["estimate"] >= 0)
+               for r in rows))
+    if name not in ("pool", "ramp", "capped"):
         sign = 1 if name in ("pricing","reserving") else -1
         _check(all(sign*(b[k]-a[k]) >= 0 for a,b in zip(rows,rows[1:]) for k in ("estimate","baseline")))
         direction = "nondecreasing" if sign == 1 else "nonincreasing"

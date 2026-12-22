@@ -1,4 +1,5 @@
 """Run python3 scripts/simulate_test.py. No network, account or external data."""
+import io
 import json
 from math import exp, sqrt
 from pathlib import Path
@@ -8,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 
 if __package__:
     from .simulate import catalog, simulate
@@ -18,7 +20,7 @@ else:
 class SimulationTests(unittest.TestCase):
     def test_catalog(self):
         entries = catalog()
-        self.assertEqual(set(entries), {"pool","reinsurance","pricing","annuity","ruin","reserving"})
+        self.assertEqual(set(entries), {"pool","reinsurance","pricing","annuity","ruin","reserving","ramp","capped"})
         for key, entry in entries.items():
             with self.subTest(key=key):
                 plan = entry["example"]
@@ -32,6 +34,98 @@ class SimulationTests(unittest.TestCase):
                     self.assertLessEqual(abs(r["estimate"] - r["baseline"]), 6*r["se"] + 1e-12)
         entries["reserving"]["example"]["params"]["payments"][0] = -1
         self.assertEqual(catalog()["reserving"]["example"]["params"]["payments"][0],100)
+
+    def test_cap_benchmark(self):
+        for k in (5, 32, 10000):
+            r = simulate(dict(scenario="capped",grid=[.001,.25,.99,1,1.01,3,4],
+                              params={"K":k},draws=5000))["rows"]
+            for row in r:
+                ell = row["x"]
+                # Simpson's rule is exact on each piece of the radial
+                # integrand (a quadratic weight times a linear cover).
+                radius = sqrt(ell) if ell < 1 else (ell+1)/2
+                def integral(fun,x,y):
+                    return (y-x)*(fun(x)+4*fun((x+y)/2)+fun(y))/6
+                def cost(t):
+                    return 3*t/16+9*t*t/(16*k)
+                shoulder = max(0,radius-1)
+                value = integral(cost,0,shoulder)+integral(lambda t:cost(t)*(radius-t),shoulder,radius)
+                exact = 2*(value-integral(cost,0,ell/2))
+                self.assertAlmostEqual(row["baseline"],exact,places=13)
+                self.assertAlmostEqual(row["premium"],row["cap"]/2)
+                self.assertLessEqual(abs(row["estimate"]-exact),6*row["se"])
+                if ell>=1:
+                    self.assertAlmostEqual(row["limit"],1/64)
+            self.assertAlmostEqual(r[3]["peak"],1)
+        with self.assertRaises(ValueError):
+            simulate(dict(scenario="capped",params={"K":4}))
+
+    def test_ramp_exact_integrals(self):
+        # Independently integrate the squared positive-part representation
+        # of I(x) against densities 1 and 2x, including I(0)=0 corrections.
+        def component(c, maximum):
+            u, v = max(0,-c), max(0,1-c)
+            cubic = (v**3-u**3)/3
+            moment = (v**4-u**4)/2+2*c*cubic if maximum else cubic
+            return moment-u**2
+
+        regimes = set()
+        for budget in [.125,1/6,.4]:
+            rows = simulate(dict(scenario="ramp",grid=[.5,.75,1,2,4,20],
+                                 params={"B":budget},draws=1000))["rows"]
+            for row in rows:
+                k, a, d = row["x"], row["a"], row["d"]
+                b = a+1/k
+                regimes.add((a<0,b<1))
+                uniform = k/2*(component(a,False)-component(b,False))
+                maximum = k/2*(component(a,True)-component(b,True))
+                self.assertAlmostEqual(uniform,budget,places=13)
+                self.assertAlmostEqual((1-d)**2/2,budget,places=13)
+                self.assertAlmostEqual(row["budgetCheck"],budget,places=13)
+                self.assertAlmostEqual(row["baseline"],2/3-d+d**3/3-maximum,places=13)
+            if budget == .125:
+                self.assertAlmostEqual(rows[0]["a"],-1/6)
+                self.assertAlmostEqual(rows[0]["baseline"],1/36)
+                self.assertAlmostEqual(rows[1]["a"],0)
+        self.assertEqual(len(regimes),4)
+
+    def test_ramp_sampling_and_boundaries(self):
+        seed, draws = 72, 3000
+        rng = Random(seed)
+        maxima = [max(rng.random(),rng.random()) for _ in range(draws)]
+        rows = simulate(dict(scenario="ramp",grid=[.5,1,2,20],draws=draws,seed=seed))["rows"]
+        for r in rows:
+            k, a = r["x"], r["a"]
+            b = a+1/k
+            outcomes = [max(0, m-.5)-k/2*(max(0,m-a)**2-max(0,-a)**2-max(0,m-b)**2)
+                        for m in maxima]
+            self.assertAlmostEqual(r["estimate"],mean(outcomes),places=13)
+            self.assertAlmostEqual(r["se"],stdev(outcomes)/sqrt(draws),places=13)
+        for budget in [1e-8,.49999999]:
+            extreme = simulate(dict(scenario="ramp",grid=[.001,.5,1000],params={"B":budget},draws=1000))
+            for r in extreme["rows"]:
+                self.assertAlmostEqual(r["budgetCheck"],budget,places=13)
+                self.assertGreater(r["baseline"],0)
+
+    def test_ramp_archive_replay(self):
+        root = Path(__file__).resolve().parent
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            for script in ("experiment.py","simulate.py"):
+                (folder/script).write_bytes((root/script).read_bytes())
+            config = dict(scenario="ramp",grid=[.5,2,8],draws=2000,seed=581)
+            generate = ("import experiment,json,sys; "
+                        "sys.stdout.buffer.write(experiment.bundle(experiment.execute(json.load(sys.stdin))))")
+            data = subprocess.check_output([sys.executable,"-B","-c",generate],cwd=folder,
+                                           input=json.dumps(config).encode())
+            with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                saved = json.loads(archive.read("results.json"))
+                self.assertEqual(saved["rows"],simulate(config)["rows"])
+                self.assertIn("budgetCheck",archive.read("results.csv").decode().splitlines()[0])
+                archive.extractall(folder/"replay")
+            replay = subprocess.check_output([sys.executable,"-B","-I","experiment.py","plan.json"],
+                                             cwd=folder/"replay")
+            self.assertEqual(json.loads(replay),saved)
 
     def test_pool_support_is_not_estimated(self):
         results = simulate({"scenario":"pool","grid":[0,1e-10,.5,1],"draws":50000})
@@ -95,6 +189,12 @@ class SimulationTests(unittest.TestCase):
             {"scenario":"reserving","params":{"payments":[0]*2}},
             {"scenario":"reserving","params":{"payments":[1]*41}},
             {"scenario":"reserving","params":{"payments":[1,False]}},
+            {"scenario":"ramp","params":{"B":0}},
+            {"scenario":"ramp","params":{"B":.5}},
+            {"scenario":"ramp","params":{"B":float("nan")}},
+            {"scenario":"ramp","params":{"B":True}},
+            {"scenario":"ramp","grid":[0,1]},
+            {"scenario":"ramp","grid":[1,1001]},
         ]:
             with self.subTest(extra=extra), self.assertRaises(ValueError):
                 simulate({"scenario":"pool", **extra})

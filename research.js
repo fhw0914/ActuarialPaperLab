@@ -745,7 +745,7 @@ function checkSection(text, stage) {
   }
 }
 
-export async function manuscript({topic, journal='IME', sources=[], assessment,sections={},experiment=null},ask,progress=()=>{}) {
+export async function manuscript({topic, journal='IME', sources=[], assessment,critique,sections={},experiment=null},ask,progress=()=>{}) {
   if (!['advance','conditional'].includes(assessment?.verdict)) throw new Error('创新性审查尚未通过，已停止写作。')
   const question = requireText(topic,'研究问题')
   const eligible = eligibleSources(sources)
@@ -756,6 +756,7 @@ export async function manuscript({topic, journal='IME', sources=[], assessment,s
   for (const key of ['title','comparison','gap','challenge','plan']) {
     proposal[key] = requireText(assessment[key],'审查内容').split('\n待补读题录 · ')[0]
   }
+  if(critique)proposal.independentChallenge=critique
   if(experiment)proposal.proofComparison=assessment.rows?.map(({source,name,assumptions,claim,proof,delta})=>({source,name,assumptions,claim,proof,delta}))
   const input = {topic:question,journal,focus:directions[journal] || '',assessment:proposal}
   const used = new Set()
@@ -763,6 +764,7 @@ export async function manuscript({topic, journal='IME', sources=[], assessment,s
     const payload = {...input,stage,...prior}
     const budget=experiment?85000:stage==='core'?LIMIT:60000
     if(experiment)task+='\nUse the checked theorem comparison to specify exactly which proof step ceases to hold or must be replaced. Distinguish direct consequences from additional results. Do not claim priority.'
+    if(critique)task+='\nThe independent challenge contains a proposed mechanism, a reduction attempt and objections. Check them afresh, fix any errors, and prove the precise result that survives. Include a fully specified, reproducible special case amenable to direct Monte Carlo. Keep sources distinct from new deductions.'
     if(input.experiment)task+=`
 The experiment field contains actual local Python Monte Carlo output conditional on hypothetical parameters. A fixed Table 1 and Figure 1 will be inserted at the end of section 4. Never make a table or figure yourself.
 In section 4 interpret the reported series and uncertainty in the units of the contract. Distinguish an analytic benchmark from another simulated payoff. Do not invent values, datasets, validation, statistical significance or additional experiments. Refer to the figures without copying the entire table. State if the simulation checks only a special case. Never label the executed calculation as future work.`

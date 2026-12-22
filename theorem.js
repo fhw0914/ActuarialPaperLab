@@ -85,6 +85,8 @@ const keywords = [
   [/死亡|长寿|寿险|年金/,'mortality longevity life annuity survival'],
   [/准备金|赔款发展/,'reserving claims reserve development'],
   [/再保|分保|自留额/,'reinsurance retention deductible'],
+  [/扭曲|边际赔付|分层/,'distortion indemnification indemnity marginal layer premium constraints'],
+  [/原子|跳跃|渐近/,'atom jump limiting discontinuous asymptotic convergence'],
   [/风险度量|尾部|厚尾/,'tail risk measure expected shortfall distribution'],
   [/定价|保费|信度/,'premium pricing credibility'],
   [/破产|盈余/,'ruin surplus'],
@@ -183,7 +185,8 @@ and credible proof or counterexample, conditional may authorise a LIMITED workin
 priority checks still open. Reserve advance for the strongest fully supported within-sample comparison.
 Give the strongest rebuttal in challenge. In plan include the mathematical argument and a falsifiable test.
 For hold supply a concrete adjacent nextTopic changing a mechanism, information set or estimand and stating
-a falsifiable result, plus 3 to 6 short English search phrases. Do not switch fields or merely rename symbols.
+a falsifiable result, plus 3 to 6 short English search phrases. Restate the objective and key assumptions so
+the next question is self-contained. Do not switch fields or merely rename symbols.
 Write narrative fields in Chinese. Keep each row under 420 Chinese characters excluding quotes. Escape
 backslashes, quotes and newlines in valid JSON. Return only the following JSON structure.
 {"verdict":"hold","title":"问题","comparison":"逐项对照与 [S1:E3] 类型证据","gap":"差异与适用边界","challenge":"最强反驳",

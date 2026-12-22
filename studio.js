@@ -7,7 +7,7 @@ export const localURL='http://127.0.0.1:8773'
 const isMacLab=location.origin===localURL
 const usageURL='https://chatgpt.com/codex/settings/usage'
 const authHelp='https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan'
-let session='',ready=false,example=false,caseReady=false,case4=false,oa={},shelf=new Map(),papers=[],catalog,ui,db
+let session='',ready=false,example=false,caseReady=false,case4=false,case5=false,oa={},shelf=new Map(),papers=[],catalog,ui,db
 let query='',journal='',onlyOA=true,shown=7,chosen=[],seed='',proposals=[],paperSet=[],view='catalog',selection=''
 let stats={calls:0,inputs:0,outputs:0,cached:0,unknown:0}
 let active=null,flow
@@ -64,7 +64,7 @@ async function connect(){
     const r=await fetch('/lab/status',{headers:{'X-Lab-Client':'studio'},cache:'no-store'})
     const status=await r.json()
     if(status.app!=='ActuarialLab')return
-    session=status.session;ready=status.ready;example=!!status.example;caseReady=!!status.case;case4=!!status.case4
+    session=status.session;ready=status.ready;example=!!status.example;caseReady=!!status.case;case4=!!status.case4;case5=!!status.case5
   }catch{}
 }
 async function post(route,body,signal){
@@ -244,7 +244,7 @@ function openUpload(doi){
   file.dataset.doi=doi;file.value='';file.click()
 }
 async function execute(action,value){
-  if(active?.inline&&['read','fetch','check','erase','example','case4','case','replace','draft','propose'].includes(action))
+  if(active?.inline&&['read','fetch','check','erase','example','case5','case4','case','replace','draft','propose'].includes(action))
     return ui.toast('请先停止当前研究，再更改全文或开始新任务。')
   switch(action){
     case 'usage':info();return
@@ -310,16 +310,19 @@ async function execute(action,value){
       const body=await manuscript(opts)
       ui.newPaper(body,opts);return
     }
-    case 'case4':case 'case':{
+    case 'case5':case 'case4':case 'case':{
       const {doc,articles}=await post(action,{})
       register(doc.study.external||[],catalog,oa)
       if(!ui.getDoc(doc.id)){
-        for(const [i,item] of articles.entries()){
+        for(const item of articles){
           const from=shelf.get(item.doi)
           if(from&&(item.pages.length!==from.pages.length||item.pages.some((p,k)=>p!==from.pages[k])))
             throw new Error('本机保存的 PDF 版次与案例有差异，已保留现有笔记。')
           if(!from?.reading)await update(item.doi,item)
-          else doc.study.read[i].key=from.reading.key
+          else for(const study of [doc.study,...(doc.study.history||[])]){
+            const r=study.read.find(r=>r.doi===item.doi)
+            if(r)r.key=from.reading.key
+          }
         }
         ui.storeDoc(doc)
       }
@@ -391,7 +394,7 @@ export const studio={
       expand:(terms,seeds,signal)=>post('expand',{terms,seeds},signal),
       scenarios:signal=>post('scenarios',{},signal),simulate:(plan,signal)=>post('simulate',{plan},signal),
       register:rows=>register(rows,catalog,oa),
-      badge,info,example,caseReady,case4,stop,update,retrieve,busy:()=>!!active,process:processTask})
+      badge,info,example,caseReady,case4,case5,stop,update,retrieve,busy:()=>!!active,process:processTask})
     document.addEventListener('click',e=>{
       const target=e.target.closest('[data-lab]')
       if(!target)return

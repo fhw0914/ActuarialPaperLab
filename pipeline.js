@@ -1,5 +1,6 @@
 // One user action starts the whole workflow. Checkpoints contain DOI identifiers,
 // never copies of PDFs. A manuscript lives in the normal, versioned document store.
+import {challenge,nextQuestion,rollForward} from './evolution.js'
 import {broaden,register,adjust} from './frontier.js'
 import {scrutinize} from './theorem.js'
 import {planExperiment} from './numerical.js'
@@ -7,15 +8,15 @@ import {discover} from './discovery.js'
 import {assess, manuscript, writePaper, readPaper} from './research.js'
 
 export const phases=['扩展检索','全文精读','定理对照','理论推导','模拟与写作','逐轮评改','导出稿件']
-export function createJob(topic,limit=3,rounds=2,journal=''){
+export function createJob(topic,limit=3,rounds=2,journal='',cycles=0){
   topic=topic.trim()
   if(!topic||topic.length>600)throw new Error('请输入研究方向，最多 600 字。')
-  if(![2,3,4,5,6].includes(limit)||![1,2,3].includes(rounds)||!['','ASTIN','IME','NAAJ','SAJ'].includes(journal))
+  if(![0,3,5,10].includes(cycles)||![2,3,4,5,6].includes(limit)||![1,2,3].includes(rounds)||!['','ASTIN','IME','NAAJ','SAJ'].includes(journal))
     throw new Error('请检查研究设置。')
   return {id:crypto.randomUUID(),topic,limit,rounds,journal,when:Date.now(),step:0,status:'running',
-    version:4,history:[],direction:topic,external:[],terms:[],matches:[],candidates:[],read:[],skipped:[],calls:0,tokens:0,completed:0}
+    version:5,cycles,history:[],direction:topic,external:[],terms:[],matches:[],candidates:[],read:[],skipped:[],calls:0,tokens:0,completed:0}
 }
-const defaults={discover,scrutinize,assess,manuscript,writePaper,readPaper}
+const defaults={challenge,discover,scrutinize,assess,manuscript,writePaper,readPaper}
 const titleOf=body=>body.split('\n')[0].replace(/^#+\s*/,'').slice(0,140)
 const metadata=({title,journal,authors,date,doi,venue})=>({title,journal,authors,date,doi,venue})
 const asSource=(item,p)=>({reading:item.reading,pages:item.pages,paper:{...metadata(p),version:item.origin}})
@@ -44,7 +45,9 @@ export async function runPipeline(job,io,engine=defaults){
   if(['done','hold'].includes(job.status))return job
   job.status='running'
   const {limit,rounds}=job
-  const v4=job.version===4&&!!io.expand
+  const v5=job.version===5
+  const v4=v5||job.version===4&&!!io.expand
+  if(v5&&!io.expand)throw new Error('请使用 V5 本机工作台继续查新。')
   if(v4){
     register(job.external,index,oa)
     io.register?.(job.external)
@@ -122,14 +125,36 @@ export async function runPipeline(job,io,engine=defaults){
     if(job.read.length<2&&!v4)return hold('核对通过的全文少于两篇，本次不判断创新性。请查看未读原因，补充 PDF 或调整方向后重试。')
     step(2,'定位编号命题与证明，对照假设和推导，查找特例、等价结论或反例…')
     const nearby=job.matches.filter(d=>!job.read.some(r=>r.doi===d)).slice(0,15).map(d=>metadata(index.get(d)))
+    const previous=job.history.at(-1)
+    const prior=v5&&previous?{...previous.assessment,topic:previous.topic,
+      challenge:[previous.critique?.reason,previous.critique?.counterexample,previous.assessment.challenge].filter(Boolean).join('\n')}:previous?.assessment
     job.assessment=v4?
-      await engine.scrutinize(topic,verified(),nearby,call('propose'),job.history.at(-1)?.assessment):
+      await engine.scrutinize(topic,verified(),nearby,call('propose'),prior):
       await engine.assess(topic,verified(),nearby,call('propose'))
     check()
   }
   if(v4&&!job.assessment)job.assessment={verdict:'hold',title:topic,comparison:'可精读的近邻文献少于两篇。',
     challenge:'无法核查两篇独立的定理和证明。',gap:'请扩大查找与本问题具有相同约束或证明方法的研究。',rows:[]}
-  if(v4 && job.assessment.verdict==='hold' && job.history.length===0){
+  if(v5){
+    const turn=job.history.length+1
+    const viable=['advance','conditional'].includes(job.assessment.verdict)
+    if(viable&&!job.critique){
+      step(2,'第 '+turn+' 轮 · 独立复核理论增量、关键证明与最强反例…')
+      job.critique=await (engine.challenge||challenge)(job,verified(),call('propose'),index)
+      check()
+    }
+    if(!viable||job.critique.verdict!=='pass'){
+      step(2,'第 '+turn+' 轮未通过，保留异议并调整研究问题…')
+      const next=await nextQuestion(job,call('propose'))
+      check()
+      const pause=rollForward(job,next)
+      if(pause)job.status='paused'
+      step(0,pause||'第 '+(turn+1)+' 轮 · 已调整研究问题，重新查找近邻与反例。')
+      if(pause)return job
+      return runPipeline(job,io,engine)
+    }
+  }
+  if(!v5&&v4 && job.assessment.verdict==='hold' && job.history.length===0){
     step(2,'首次审查未通过。调整理论条件，重新生成检索词…')
     const next=await adjust(topic,job.assessment,call('propose'))
     check()
@@ -151,7 +176,7 @@ export async function runPipeline(job,io,engine=defaults){
   if(!['advance','conditional'].includes(job.assessment.verdict))return hold('现有证据未通过创新性审查，已保留逐篇比较和进一步核查建议。')
   const sources=verified()
   const journal=job.journal||sources.find(s=>s.paper.journal!=='EXT')?.paper.journal||'IME'
-  const params={topic,journal,sources,assessment:job.assessment}
+  const params={topic,journal,sources,assessment:job.assessment,critique:job.critique}
   if(!job.doc){
     step(3,'组织英文论文与数学论证…')
     job.sections??={}
@@ -173,8 +198,8 @@ export async function runPipeline(job,io,engine=defaults){
     job.docId=job.id
     job.doc={id:job.id,time:Date.now(),body,title:titleOf(body),journal,lang:'en',topic,
       versions:[{time:Date.now(),body,label:'英文初稿'}],selected:[],round:0,deep:true,refs,requiredRefs:[...refs],
-      study:{assessment:job.assessment,history:job.history,external:job.external,searchLog:job.searchLog,
-        originalTopic:job.topic,experiment:job.experiment,firstAssessment:job.firstAssessment,terms:job.terms,read:job.read,nearby:job.matches.filter(d=>!refs.includes(d)).slice(0,15)}}
+      study:{assessment:job.assessment,critique:job.critique,history:job.history,external:job.external,searchLog:job.searchLog,
+        originalTopic:job.topic,direction:topic,skipped:job.skipped,experiment:job.experiment,firstAssessment:job.firstAssessment,terms:job.terms,read:job.read,nearby:job.matches.filter(d=>!refs.includes(d)).slice(0,15)}}
     job.savedAt=job.doc.time
     save(job,true)
   }
@@ -189,7 +214,8 @@ export async function runPipeline(job,io,engine=defaults){
     const prefix='第 '+n+' / '+rounds+' 轮 · '
     const focus=n===1?'Check the proof and contribution against the closest results. Seek counterexamples.':
       'Independently check the latest revision. Recheck the mathematics, claims, citations, notation, and consistency across sections.'
-    const context={...params,text:d.body,topic:topic+'\n'+job.assessment.title+'\n'+focus}
+    const reviewFocus=v5?'\nCheck the strongest incremental claim against the independent objection, verify the limiting coefficients, units, conditioning, equality cases and numerical error. Avoid side issues that require inventing evidence. '+job.critique.counterexample:''
+    const context={...params,text:d.body,topic:topic+'\n'+job.assessment.title+'\n'+focus+reviewFocus}
     if(!job.pending){
       step(5,prefix+'以最新稿件为准，审查论证、引用与行文…')
       const issues=await engine.writePaper({...context,mode:'review'},call('review'))

@@ -12,22 +12,23 @@
 .flowForm{padding:0;min-inline-size:0;border-radius:12px;background:white;border:1px solid #c4dcd0;margin:0;box-shadow:0 5px 18px #16493408}
 .flowForm:focus-within{border-color:#5c9b84;box-shadow:0 0 0 3px #72a89227}
 #direction{font-size:17px;border:none;margin:0;padding:19px 21px 6px;line-height:1.65;box-shadow:none;width:100%;border-radius:12px;resize:vertical;display:block;min-height:91px;max-height:350px}
-.flowControls{display:flex;align-items:flex-start;justify-content:space-between;gap:15px;padding:9px 14px 14px 20px}
-.runSettings{color:#486255;margin:10px 0 0;font-size:14px}
-.runSettings summary{list-style:none;display:flex;cursor:pointer;align-items:center;gap:7px}
-.runSettings summary::-webkit-details-marker{display:none}
-.runSettings[open] summary .ico:last-child{transform:rotate(180deg)}
-.flowOptions{display:flex;flex-wrap:wrap;gap:12px;margin-top:14px}
-.flowOptions label{font-size:12px;margin:0}
-.flowOptions select{display:block;width:auto;margin-top:3px;font-size:14px;padding-block:6px}
+.flowControls{display:flex;align-items:flex-end;justify-content:space-between;gap:18px;margin:0 19px;padding:15px 0 14px;border-top:1px solid #e5ece7}
+.flowOptions{display:grid;flex:1;grid-template-columns:1.24fr 1fr .9fr 1fr;gap:13px;max-width:690px}
+.flowOptions label{color:#53675e;font-size:13px;margin:0;min-width:0}
+.flowOptions select{width:100%;display:block;color:#213f32;margin-top:5px;font-size:14px;min-height:41px;padding-block:7px;border-color:#d3e0d8;font-variant-numeric:tabular-nums}
+.flowOptions .cycleChoice{color:var(--green)}
+#flowCycles{background-color:#f0f7f2;border-color:#b7d4c5;color:#105a43;font-weight:500}
+#flowStart{min-height:41px}
+.cycleHint{display:flex;align-items:flex-start;gap:8px;padding:11px 19px;background:#f8fbf8;border-top:1px solid #e7efe8;color:#466457;font-size:13px;border-radius:0 0 12px 12px}
+.cycleHint .ico,.flowNotice .ico{margin-top:3px}
 .suggestionsRow,.flowNotice,.progressTrack li,.progressTrack span,.flowMessage,.flowMetrics{display:flex;align-items:center}
 .suggestionsRow{margin-top:18px;font-size:13px;color:#587165;gap:10px 18px;flex-wrap:wrap}
 .tryIdea{color:#285a4a;font-size:13px;border-bottom:1px dashed #72978680}
 .tryIdea:hover{color:#098766;border-color:currentColor}
-.flowNotice{margin:14px 5px 30px;color:#5d7367;gap:9px;font-size:13px}
+.flowNotice{align-items:flex-start;margin:14px 5px 25px;color:#5d7367;gap:9px;font-size:13px}
 .flowNotice .textLink{font-size:inherit}
 .flowNotice .ico{color:var(--green)}
-.progressTrack{display:grid;grid-template-columns:repeat(7,1fr);padding:0;list-style:none;gap:12px;margin:23px 0}
+.progressTrack{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));padding:0;list-style:none;gap:12px;margin:23px 0}
 .progressTrack li{font-size:14px;gap:9px;line-height:1.5;white-space:nowrap;color:#435e54}
 .progressTrack li:not(:last-child):after{content:'';flex:1;border-bottom:1px dashed #c6d5cb;margin-left:4px}
 .progressTrack span{justify-content:center;font:italic 15px var(--serif);border-radius:50%;color:#13634b;background:#eaf4ee;width:31px;height:31px;font-variant-numeric:tabular-nums}
@@ -35,15 +36,13 @@
 .progressTrack .present span{box-shadow:0 0 0 4px #0b775522}
 .flowIdle{padding:25px 2px;border-top:1px solid var(--line)}
 .flowIdle>p,.flowMetrics,.flowTopic{margin:9px 0;color:var(--muted);font-size:14px}
-.flowIdle>.textLink{font-size:14px;margin-top:8px}
 .flowLog{overflow-wrap:anywhere}
 .flowLog h3,.flowStudy h3{font-size:20px}
 .flowMessage{font-size:15px;gap:15px;background:#f2f7f2;padding:14px 17px;border-radius:9px;color:#304f43}
 .flowMessage.inProgress:before{content:'';width:17px;height:17px;border-radius:50%;flex-shrink:0;border:2px solid #d1e4da;border-top-color:var(--green);animation:spin 1s infinite linear}
-.flowMetrics{font-size:13px;flex-wrap:wrap}
+.flowMetrics{font-size:13px;flex-wrap:wrap;gap:3px 20px;font-variant-numeric:tabular-nums}
 .flowStudy h4,.flowLog details{margin:18px 0 5px}
 .flowStudy p{white-space:pre-wrap;line-height:1.85;color:#43594f;overflow-wrap:anywhere}
-.flowStudy>small{display:block;font-weight:500;color:var(--green);margin-bottom:8px}
 .flowLog .flowStudy,.flowDraft{border-top:1px solid var(--line);padding-top:22px;margin-top:24px}
 .flowDraft h3{font:600 22px/1.45 var(--serif);margin-bottom:15px}
 .flowLog details summary,.flowStudy summary{color:var(--green);cursor:pointer;font-size:14px}
@@ -60,9 +59,10 @@
   .autoHero{padding:21px 15px 19px}.autoCopy h2{font-size:24px}.autoCopy p{font-size:14px;margin:8px 0 15px}
   .density{width:160px;opacity:.3;top:4px;right:-12px}
   #direction{font-size:16px;min-height:114px;padding:14px}
-  .flowControls{padding:0 12px 12px;gap:11px;flex-wrap:wrap}
-  #flowStart{flex-grow:1}.flowOptions{gap:6px}
-  .flowOptions select{font-size:13px;padding-left:7px;padding-right:20px;background-position:right 4px center}
+  .flowControls{margin:0 13px;padding:13px 0;gap:13px;flex-direction:column;align-items:stretch}
+  #flowStart{flex-grow:1}.flowOptions{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .cycleHint{padding:10px 13px}
+  .flowOptions select{font-size:14px;padding-left:9px;padding-right:22px;background-position:right 6px center}
   .suggestionsRow{gap:8px 14px}
   .autoPage .pageHead{flex-direction:row;align-items:center;gap:7px;flex-wrap:wrap}
   .autoPage .labBadge{font-size:12px;padding:6px 10px}
@@ -78,7 +78,6 @@
 
 /* Search coverage, side-by-side claims and numerical output */
 .flowStudy{overflow-wrap:anywhere}
-.flowStudy>details+small{margin-top:20px}
 .rankBox,.mcResult{border:1px solid var(--line);border-radius:10px;padding:14px 16px;background:#fafcf9}
 .flowStudy .rankBox ol{padding:0 0 0 22px;margin:0}
 .rankBox li{padding:12px 3px;border-top:1px solid var(--line)}
@@ -93,8 +92,6 @@
 .proofList dd{margin:0;color:#354f45;white-space:pre-line}
 .proofList dt{font-weight:600;color:#12624b}
 .proofList .citation{padding:6px 10px;border-radius:6px;background:#e6f4ec;font-size:13px}
-.retopic{border-left:3px solid #6b927c;padding:3px 16px;line-height:1.8}
-.retopic b{display:block;color:var(--green)}
 .mcSection{font-family:var(--serif);background:white;color:#213933;line-height:1.65}
 .mcResult .mcSection{margin-top:16px;padding:15px;border-radius:7px}
 .mcPlot{display:block;width:100%;max-width:690px;margin:12px auto;break-inside:avoid}
@@ -103,4 +100,67 @@
 .mcScroll th,.mcScroll td{padding:6px 10px;text-align:right;white-space:nowrap;border-bottom:1px solid #d8e1dc}
 .mcScroll th{background:#eaf4ee;color:#135948}
 .tag.EXT{background:#e5efec;color:#13634b}
-@media(max-width:720px){.flowControls{padding-inline:10px}.flowStudy .mcResult,.mcResult .mcSection{padding:9px}.mcScroll th,.mcScroll td{font-size:13px;padding:5px 7px}.autoCopy p{max-width:78%}}
+@media(max-width:720px){.flowStudy .mcResult,.mcResult .mcSection{padding:9px}.mcScroll th,.mcScroll td{font-size:13px;padding:5px 7px}.autoCopy p{max-width:78%}}
+
+/* A single selected screening round stays in the document, even in long runs. */
+.flowHeading>div,.flowExamples,.flowExamples>span,.flowHistory>summary,.cyclePager,.cyclePager button,.cyclePager label,.counterReview>header{display:flex;align-items:center}
+.flowHeading>div{gap:7px 12px;flex-wrap:wrap}
+.flowHeading small,.originalDirection,.studyOrigin small,.flowHistory>summary small{color:var(--muted);font-size:13px}
+.roundCount{color:#105e48;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;border-radius:5px;padding:3px 9px;background:#e9f5ed}
+.flowLog .flowTopic{font-size:16px;color:#253e35;margin:13px 0 5px}
+.flowExamples{border-top:1px solid var(--line);margin-top:20px;padding-top:16px;flex-wrap:wrap;gap:10px 23px}
+.flowExamples>span{gap:7px;color:#597267;font-size:13px}
+.flowExamples .textLink{font-size:14px;white-space:normal;text-align:left}
+.flowStudy .flowHistory{margin:0 0 18px;padding:0 16px;border:1px solid #d9e4db;border-radius:10px;background:#fff}
+.flowHistory>summary{gap:9px;padding:13px 0}
+.flowHistory>summary .ico:last-child{margin-left:auto}
+.flowHistory[open]>summary .ico:last-child{transform:rotate(180deg)}
+.cyclePager{padding:10px 13px;background:#f4f8f4;border-radius:7px;justify-content:space-between;gap:6px}
+.cyclePager button,.cyclePager label{gap:5px;font-size:14px;color:var(--green)}
+.cyclePager input[type=number]{margin:0;width:70px;padding:5px 7px;font-size:14px;font-variant-numeric:tabular-nums;text-align:center}
+.cyclePager button:hover:not(:disabled){text-decoration:underline;text-underline-offset:4px}
+.cyclePager button:disabled{opacity:.38}
+.roundEvidence{padding:15px 0}
+.roundEvidence .rankBox{background:#fff}
+.roundLabel span,.studyOrigin b{color:var(--green);font-weight:600;font-size:13px}
+.roundLabel p,.studyOrigin p{font-size:16px;line-height:1.7;margin:3px 0}
+.studyOrigin{margin-bottom:17px}
+.studyVerdict{margin-top:21px}
+.studyVerdict small{display:block;margin-bottom:6px;color:var(--green);font-size:13px}
+.studyVerdict h3{font:600 21px/1.5 var(--serif)}
+.counterReview{padding:18px 20px;margin:18px 0 22px;border:1px solid #d2e5d8;border-radius:10px;background:#f4f9f4;--accent:#136247}
+.counterReview.revise{background:#fffaf1;border-color:#e8dbbf;--accent:#86591c}
+.counterReview>header{gap:9px;color:var(--accent)}
+.counterReview>header h4{font-size:16px;margin:0;color:inherit}
+.counterReview strong{margin-left:auto;font-size:13px;font-weight:600;white-space:nowrap}
+.counterReview dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:11px 18px;margin:15px 0;font-size:14px;line-height:1.8}
+.counterReview dt{color:var(--accent);font-weight:500}
+.counterReview dd{margin:0;color:#344b40;white-space:pre-line}
+.counterReview small{display:block;color:#596b60;font-size:13px;border-top:1px solid #d0d8cd80;padding-top:11px}
+@media(min-width:721px) and (max-width:945px){
+  .flowControls{flex-wrap:wrap;gap:12px;margin-inline:14px}
+  .flowOptions{flex-basis:100%;max-width:none}
+  #flowStart{width:100%}
+}
+@media(max-width:720px){
+  .flowHeading{flex-wrap:wrap;gap:10px}
+  .flowStudy .flowHistory{padding-inline:10px}
+  .cyclePager{padding:8px;flex-wrap:wrap}
+  .cyclePager button,.cyclePager label{font-size:13px;gap:3px}
+  .cyclePager input[type=number]{width:52px}
+  .counterReview{padding:14px 13px}
+  .counterReview dl{grid-template-columns:1fr;gap:3px}
+  .counterReview dd+dt{margin-top:7px}
+  .counterReview>header{gap:6px}
+  .counterReview>header h4{font-size:15px}
+  .flowExamples{gap:8px 14px}
+  .flowExamples>span{width:100%}
+  .flowMetrics{gap:3px 13px}
+}
+@media(max-width:390px){
+  .flowOptions select{font-size:13px;padding-left:6px}
+  .cyclePager input[type=number]{width:43px}
+  .cyclePager button .ico{display:none}
+  .flowHeading>div{gap:6px}
+}
+@media(prefers-reduced-motion:reduce){.flowMessage.inProgress:before{animation:none}}

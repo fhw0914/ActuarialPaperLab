@@ -39,4 +39,4 @@ register([{...p,title:'Duplicate preprint',oa:{url:'https://arxiv.org/pdf/1234.5
 assert.equal(index.get(p.doi),p)
 assert.ok(oa[p.doi])
 await assert.rejects(rankClosest('Topic',[p],async()=>({ranked:[{id:2,reason:'Invalid'}]})))
-console.log('Verified all seven local simulation types, chart/TeX output, marker integrity and search input checks.')
+console.log('Verified all local simulation types, chart/TeX output, marker integrity and search input checks.')

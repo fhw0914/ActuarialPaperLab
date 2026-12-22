@@ -112,6 +112,52 @@ class DiscoveryTest(unittest.TestCase):
             result=expand.expand(TOPIC,[])
         self.assertEqual(len(result["papers"]),45)
 
+    def test_citations_and_references(self):
+        broad=[record("10.9999/topic"+str(i),"Optimal reinsurance with premium "+str(i),
+                      "https://arxiv.org/pdf/2601."+str(20000+i)) for i in range(60)]
+        def query(host,params):
+            if host==expand._CROSS:
+                return {"message":{"items":[]}}
+            filters=params["filter"]
+            if filters.startswith("doi:"):
+                return {"results":[
+                    {**record(SEEDS[0]),"referenced_works_count":15},
+                    {**record(SEEDS[0]),"id":"https://openalex.org/W65?other=1"},
+                    {**record(),"id":"https://openalex.org/W56"},
+                ]}
+            if filters.startswith("cites:"):
+                return {"results":[record("10.9999/forward","Reinsurance contract design",None)]}
+            if filters.startswith("cited_by:"):
+                return {"results":[record("10.9999/back","Reinsurance contract values",None)]}
+            return {"results":broad}
+        with patch.object(expand,"_query",side_effect=query) as api:
+            result=expand.expand(TOPIC,SEEDS)
+        links=[c.args[1]["filter"].split(",")[0] for c in api.call_args_list
+               if c.args[1]["filter"].startswith(("cites:","cited_by:"))]
+        self.assertCountEqual(links,["cites:W12345","cited_by:W12345"])
+        self.assertEqual(len(result["papers"]),45)
+        by_doi={p["doi"]:p for p in result["papers"]}
+        self.assertEqual(by_doi["10.9999/back"]["via"],expand._REFERENCES)
+        self.assertEqual(by_doi["10.9999/forward"]["via"],expand._CITING)
+        self.assertNotIn("oa",by_doi["10.9999/back"])
+        self.assertEqual(len(oa._DISCOVERED),43)
+
+    def test_partial_citation_failure(self):
+        def lookup(filters,*args):
+            if filters.startswith("doi:"):
+                return [{**record(SEEDS[0]),"referenced_works_count":20}]
+            if filters.startswith("cites:"):
+                raise ValueError("HTTP 429")
+            if filters.startswith("cited_by:"):
+                return [record()]
+            return []
+        with patch.object(expand,"_alex",side_effect=lookup),patch.object(expand,"_cross",return_value=[]):
+            result=expand.expand(TOPIC,SEEDS)
+        self.assertEqual(result["papers"][0]["via"],expand._REFERENCES)
+        self.assertIn(expand._REFERENCES,result["providers"])
+        self.assertNotIn(expand._CITING,result["providers"])
+        self.assertIn("HTTP 429",result["warnings"][0])
+
     def test_precise_keywords_and_insurance_anchors(self):
         terms=["linear risk sharing under financial fairness",
                "financially fair allocation rules in mutual insurance pools",
