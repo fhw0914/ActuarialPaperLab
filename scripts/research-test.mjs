@@ -376,4 +376,64 @@ for (const mode of ['review','revise']) {
   })
   assert.equal(count,1)
 }
+// Eight-section journal articles use author-year references and may include
+// independent proofs, multiple result types and unnumbered appendices.
+{
+  const journalText=[
+    '# A synthetic contract','## Abstract','A renewal decision.','**Keywords** claims, pricing',
+    '## 1. Introduction','Renewals have a benchmark (Bolancé et al., 2003).',
+    '## 2. Related literature','### 2.1. Credibility',
+    'In this setting Bühlmann (1967) studies pricing. Van der Meer and Li (2020a) compare risks.',
+    'Another case is known (Meurant, 1992; Usmani, 1994). Pinquet (2020b) examines seasonal risk.',
+    '## 3. The model','**Lemma 1.** Losses are bounded.','**Proof.** Apply the cap.',
+    '## 4. Renewal constraints','**Theorem 1.** Expected losses are finite.',
+    '**Proof.** The loss is dominated by the policy limit.','$$\nX=0\n$$',
+    '## 5. Unequal costs','**Theorem 2.** Claims are integrable.',
+    '### 5.3. Proof of Theorem 2','Apply the bound established in Section 4.',
+    '## 6. Numerical illustrations','The cap equals one unit.',
+    '## 7. Implications for experience rating','The contract covers one renewal.',
+    '## 8. Conclusion','The guarantee is conditional.',
+    '## Appendix A. Further details','The intercept is bounded by the indemnity limit.',
+    '## Appendix B. Arithmetic','Dividing by the price gives a single unit of coverage.',
+    '## References','Bühlmann, H., 1967. Example. Journal. https://doi.org/10.1234/mock',
+    'Van der Meer, C.-Y., Li, J., 2020a. Second example. Journal. https://doi.org/10.1234/example'
+  ].join('\n\n')
+  const edit=(before,after,text=journalText)=>writePaper({
+    mode:'revise',text,sources,selected:[{...issue,quote:before}]
+  },async prompt=>{
+    assert.ok(prompt.length<=85000)
+    assert.match(prompt,/author–year citations/)
+    assert.doesNotMatch(prompt,/use its exact locator token/)
+    const data=JSON.parse(prompt.split('\nINPUT_JSON\n')[1])
+    return answer({edits:data.text.includes(before)?[{before,after}]:[]})
+  })
+  for(const [before,after,reason] of [
+    ['(Bolancé et al., 2003)','under this condition',/引文/],
+    ['Bühlmann (1967)','Buhlmann (1967)',/引文/],
+    ['Van der Meer and Li (2020a)','Meer and Li (2020a)',/引文/],
+    ['Pinquet (2020b)','Pinquet (2020a)',/引文/],
+    ['(Meurant, 1992; Usmani, 1994)','(Usmani, 1994)',/引文/],
+    ['The cap equals one unit.','The cap equals one unit [S1:E1].',/引文/],
+    ['The cap equals one unit.','The cap equals one unit (Bolancé et al., 2003).',/引文/],
+    ['**Theorem 2.**','**Theorem 3.**',/证明/],
+    ['**Proof.** Apply the cap.','Apply the cap.',/证明/],
+    ['**Proof.** Apply the cap.','**Proof.** Omitted.',/证明/],
+    ['### 5.3. Proof of Theorem 2','### Alternative',/章节/],
+    ['## Appendix A. Further details','## Alternative',/章节/],
+    ['Second example. Journal.','A different journal.',/书目/]
+  ])await assert.rejects(edit(before,after),reason)
+  const before='In this setting Bühlmann (1967)',after='For these portfolios Bühlmann (1967)'
+  assert.equal(await edit(before,after),journalText.replace(before,after))
+  const expanded=journalText.replace('The cap equals',filler.repeat(750)+'The cap equals')
+  assert.ok(expanded.length>35000&&expanded.length<70000)
+  await writePaper({mode:'review',text:expanded,sources},async prompt=>{
+    const data=JSON.parse(prompt.split('\nINPUT_JSON\n')[1])
+    assert.equal(data.partCount,1)
+    assert.equal(data.text,expanded)
+    assert.ok(prompt.length<=85000)
+    return answer({issues:[]})
+  })
+  const multi=expanded.replace('The cap equals',filler.repeat(850)+'The cap equals')
+  assert.equal(await edit(before,after,multi),multi.replace(before,after))
+}
 console.log('Research checks passed. All model calls were mocked.')

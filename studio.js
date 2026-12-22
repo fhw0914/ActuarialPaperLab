@@ -417,6 +417,7 @@ export const studio={
     }catch{}
     flow=autopilot({...ui,papers,oa,shelf,localURL,local:isMacLab,ready:()=>ready,
       expand:(terms,seeds,signal)=>post('expand',{terms,seeds},signal),
+      literature:(terms,dois,signal)=>post('literature',{terms,dois},signal),
       scenarios:signal=>post('scenarios',{},signal),simulate:(plan,signal)=>post('simulate',{plan},signal),
       register:rows=>register(rows,catalog,oa),
       badge,info,example,caseReady,case4,case5,case6,stop,update,retrieve,busy:()=>!!active,process:processTask})

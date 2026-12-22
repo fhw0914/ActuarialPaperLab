@@ -89,7 +89,8 @@ export function chart(block){
   const labels=points.map(p=>p.label).filter(Boolean)
   const byRow=new Set(labels).size<labels.length||labels.some(v=>v.length>8)
   if(byRow)points.forEach((p,i)=>{if(p.label)p.label=String(i+1)})
-  return {ticks,points,axis:byRow?'Table row':'x'}
+  const axis=lines.find(l=>l.startsWith('| '))?.split('|')[1].trim()==='t'?'t':'x'
+  return {ticks,points,axis:byRow?'Table row':axis}
 }
 export function chartSVG(block){
   const series=chart(block)

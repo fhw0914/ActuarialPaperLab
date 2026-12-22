@@ -39,7 +39,7 @@ const ignore = 'pre, code, textarea, script, style, .katex, .math-inline, .math-
 function expressions(container) {
   const jobs = []
   let open, previous
-  for (const block of container.querySelectorAll('p,h1,h2,h3,h4,h5,h6')) {
+  for (const block of container.querySelectorAll('p,h1,h2,h3,h4,h5,h6,td,th')) {
     if (block.tagName !== 'P' || previous?.tagName !== 'P' ||
         block.previousElementSibling !== previous || !open?.display) open = null
     if (open) open.tex += '\n'

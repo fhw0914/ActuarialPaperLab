@@ -1,3 +1,4 @@
+import {manuscriptStats,bibFile} from './journal.js'
 import {openWorkspace,innovationReport,downloadName} from './workspace.js'
 import {refereeDesk} from './referee.js'
 import {previewBlock,experimentPattern,simulationBlock,chartSVG} from './numerical.js'
@@ -42,7 +43,7 @@ function shell(){
     <nav id="nav">${['home','research','review','library'].map(k=>`<a href="#${k}" ${current===k?'aria-current="page"':''}>${labels[k]}</a>`).join('')}</nav>
     <div class="tools">${btn('settings',icon('settings',20),'round','模型设置')}<span class="divider"></span>
     <a class="mydocs ${page==='docs'?'on':''}" href="#docs">${icon('folder-closed',18)} 我的工作</a>${btn('menu',icon('menu',23),'round mobileMenu','导航菜单')}</div></div>`
-  $('#footer').innerHTML=`<div class="wrap line foot"><span>ActuarialLab <small>v8.0</small></span><div>${btn('about','数据与使用说明','plain')}${link('https://github.com/fhw0914/ActuarialPaperLab','GitHub')}</div></div>`
+  $('#footer').innerHTML=`<div class="wrap line foot"><span>ActuarialLab <small>v9.0</small></span><div>${btn('about','数据与使用说明','plain')}${link('https://github.com/fhw0914/ActuarialPaperLab','GitHub')}</div></div>`
   document.title=labels[page]+' · ActuarialLab 精算论文工作台'
 }
 function card(k,i){
@@ -207,8 +208,9 @@ function suggestions(){
   const el=$('#suggestions')
   if(!el)return
   const auto=inputRefs.length===0
-  matches=auto?matched($('#source').value):inputRefs
-  el.innerHTML=`<p class="muted">${useGPT()?'已精读 '+matches.filter(p=>studio.has(p.doi)).length+' / '+matches.length+' 篇。未读题录不作为证据。':auto?'按输入内容匹配四刊题名，最多 4 篇。':'已选 '+matches.length+' 篇，点击移除可重新匹配。'}</p>`+
+  const imported=auto&&setupTab==='text'?manuscriptStats($('#source').value).ids:[]
+  matches=imported.length?imported.map(id=>lookup.get(id)).filter(Boolean).slice(0,6):auto?matched($('#source').value):inputRefs
+  el.innerHTML=`<p class="muted">${imported.length?'书目含 '+imported.length+' 个 DOI，下列为本机文库中按 DOI 匹配的前 6 篇。':useGPT()?'已精读 '+matches.filter(p=>studio.has(p.doi)).length+' / '+matches.length+' 篇。未读题录不作为证据。':auto?'按输入内容匹配四刊题名，最多 4 篇。':'已选 '+matches.length+' 篇，点击移除可重新匹配。'}</p>`+
     (matches.length?references(matches):'<p class="tip">输入课题或手稿后显示相近文献。题录仅供核查，引用前请确认原文。</p>')+
     (!auto?btn('clearRefs','移除所选文献','plain'):'')
 }
@@ -316,8 +318,14 @@ function markup(text){
   }
   return text.split('\n').map(line=>{
     const m=line.match(/^(#{1,4}) +(.*)$/),a=esc(m?m[2]:line).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/\[S(\d+), p\. (\d+)(?:, ¶\d+)?\]/g,point)
+    const entry=line.match(/^(.*\S)\s+(https:\/\/doi\.org\/10\.\d{4,9}\/[-a-z0-9._;()/:+]+)$/i)
+    if(!m&&entry&&!line.startsWith('[S'))return `<p class="authorRef">${esc(entry[1])} <a href="${esc(entry[2])}" target="_blank" rel="noopener noreferrer">${esc(entry[2])}</a></p>`
     return m?`<h${m[1].length}>${a}</h${m[1].length}>`:a?`<p>${a}</p>`:''
   }).join('')
+}
+function manuscriptInfo(body){
+  const {count,ids}=manuscriptStats(body)
+  return [count>=100?'英文约 '+count.toLocaleString('en-US')+' 词':'',ids.length?'书目 '+ids.length+' 个 DOI':''].filter(Boolean).join(' · ')
 }
 function edit(){
   current=docs.find(d=>d.id===arg)
@@ -325,7 +333,7 @@ function edit(){
   const d=current
   return `<div class="wrap inner edit"><div class="line"><a class="textLink" href="#docs">${icon('arrow-left',16)} 我的工作</a>${modeNote()}</div>
     <textarea id="title" rows="1" aria-label="稿件名称" maxlength="160">${esc(d.title)}</textarea>
-    <div class="line editBar"><div class="actions">${journalTag(d.journal)} <small id="autosave">当前浏览器 · 自动保存</small></div>
+    <div class="line editBar"><div class="actions">${journalTag(d.journal)} <small id="manuscriptInfo">${manuscriptInfo(d.body)}</small> <small id="autosave">当前浏览器 · 自动保存</small></div>
     <div class="actions"><a class="btn sm" href="#review/from=${d.id}">模拟审稿</a>${btn('panel',icon('file-search',16)+' 四刊会审'+(d.panel?.length?' · '+d.panel.length+' 轮':''),'btn sm')}${d.study?btn('study',icon('microscope',16)+(d.dossier?' 前期查新':d.study.experiment?' 查新与模拟':' 创新性判断'),'btn sm'):''}${btn('snapshot',icon('save',16)+' 保存版本','btn sm')}${btn('versions',icon('history',16)+' 版本记录','btn sm')}${btn('export',icon('download',16)+' 导出','btn sm')}</div></div>
 
     ${useGPT()?`<div class="line writingInfo"><span>${d.study?.note?esc(d.study.note)+' · ':''}${d.demoUsage?btn('demoUsage','案例用量','textLink')+' · ':''}ChatGPT · ${d.refs.filter(doi=>studio.has(doi)).length} 篇全文证据。可逐条采纳，或设置连续评改。</span>${btn('rounds',icon('refresh-cw',16)+' 多轮评改','btn sm')}</div>`:''}
@@ -426,7 +434,7 @@ function render(){
   current=null
   main.innerHTML=({home,library,research:()=>studio.render(arg),ideas:discover,write:setup,review:()=>desk.render(arg),edit,docs:myDocs})[page]()
   results();suggestions();report();studio.refresh();fitTitle()
-  if(current?.example||current?.study)togglePreview(true)
+  if(current?.example||current?.study||current&&manuscriptStats(current.body).ids.length>=20)togglePreview(true)
   window.scrollTo(0,0)
 }
 modal.addEventListener('cancel',()=>controller?.abort())
@@ -455,6 +463,7 @@ document.addEventListener('input',e=>{
   if(id==='body'||id==='title'){
     if(id==='body'){
       current.body=value
+      if($('#manuscriptInfo'))$('#manuscriptInfo').textContent=manuscriptInfo(value)
       if($('#oldReport'))$('#oldReport').hidden=current.versions[current.inspected].body===value
     }else {current.title=value.trim()||'未命名稿件';fitTitle()}
     updateDoc(current)
@@ -496,13 +505,19 @@ function editionFiles(){
   return `<div class="sectionBlock"><h3>V6 案例原始定稿</h3><p class="muted">保留原始图表与证明，后续编辑请另行导出当前稿。</p>
     <div class="actions">${[['article.pdf','排版 PDF'],['article.tex','LaTeX'],['verification.pdf','核验附录'],['replication.zip','代码与数据']].map(([file,title])=>btn('edition:'+file,title,'btn sm')).join('')}</div></div>`
 }
+function registeredBibliography(doc){
+  const ids=manuscriptStats(doc.body).ids
+  const rows=doc.study?.cited
+  if(!rows?.length||ids.length!==rows.length||!rows.every(r=>r.authors?.length&&ids.includes(r.doi)))return null
+  return rows
+}
 function exportOptions(){
   pop('导出稿件',`<p>LaTeX 源文件包含正文、公式与现有书目，可用 XeLaTeX 或 Tectonic 编译。${studio.local?'PDF 由本机离线排版，英文稿效果最佳。':'选择打印后可存储为 PDF。'}</p>
     <div class="actions">${studio.local?btn('quickPDF',icon('download')+' 下载 PDF','btn primary'):''}
       ${btn('quickTex',icon('file-text')+' LaTeX 源文件 (.tex)') }${btn('print',icon('printer')+' 打印 / PDF')}</div>
     ${studio.local&&current.edition?editionFiles():''}
     <p>请核对复杂公式。超出支持范围的数学命令会显示为原文。</p>
-    <div class="actions">${current.study?.experiment?btn('replicate','模拟代码与数据 (.zip)')+btn('figure','矢量图 (.svg)'):''}${btn('md','Markdown') }${current.report?btn('reportMD','评阅报告'):''}${current.study?btn('studyMD','创新性判断'):''}</div>`)
+    <div class="actions">${current.study?.experiment?btn('replicate','模拟代码与数据 (.zip)')+btn('figure','矢量图 (.svg)'):''}${registeredBibliography(current)?btn('bib','实引书目 (.bib)'):''}${btn('md','Markdown') }${current.report?btn('reportMD','评阅报告'):''}${current.study?btn('studyMD','创新性判断'):''}</div>`)
 }
 async function exportManuscript(doc,pdf){
   if(!doc?.body.trim())return toast('找不到可导出的正文。')
@@ -704,6 +719,11 @@ async function handle(action,v){
     case 'snapshot':{
       const size=d.versions.length;record(d,'手动修订')
       if(updateDoc(d))toast(size===d.versions.length?'当前内容已保存':'已保存 V'+d.versions.length);break
+    }
+    case 'bib':{
+      const refs=registeredBibliography(d)
+      if(!refs)return toast('当前书目与成稿时的 DOI 不一致，请核实后导出。')
+      download(d.title+'.bib',bibFile(refs));modal.close();break
     }
     case 'versions':history();break
     case 'compare':compare(+v);break

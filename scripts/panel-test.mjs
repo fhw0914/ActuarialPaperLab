@@ -414,3 +414,5 @@ console.log('Local-only excerpt preview, opt-in, edit reset, stale source, minim
 assert.match(scopeNote('[S3, p. 1, ¶1] [S4] [S3] [S2]',[{source:1},{source:1},{source:2}]),
   /摘录来自 S1、S2。稿件中的 S3、S4 未附摘录/)
 assert.equal(scopeNote('[S3]',[]),'')
+
+assert.match(scopeNote('Text\n## References\na https://doi.org/10.1000/xy\nb https://doi.org/10.1000/abc',[{source:2,doi:'10.1000/XY'}]),/2 个 DOI 有 1 个/)

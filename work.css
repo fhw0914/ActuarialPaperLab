@@ -182,3 +182,18 @@
 .previousCheck input[type=checkbox]{width:16px;height:16px;accent-color:#164f3b}
 .previousCheck summary{cursor:pointer;font-size:14px;margin:5px 0}
 .previousCheck p{font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere}
+
+.paperFormat,.journalScope{padding:14px 18px;margin:0 16px 14px;border:1px solid #d7e6de;border-radius:10px;background:#f7faf8;color:#254839}
+.paperFormat{display:flex;gap:10px 16px;flex-wrap:wrap;align-items:center}
+.paperFormat label{font-weight:600;font-size:14px}
+.paperFormat select{max-width:100%;min-width:0;width:auto}
+.paperFormat small,.journalScope small{display:block;color:#52655b;line-height:1.6;flex:1 1 250px}
+.journalScope{margin:14px 0}
+.journalScope summary{cursor:pointer;margin:9px 0}
+.journalScope p{font-size:14px;line-height:1.65;overflow-wrap:anywhere}
+.journalScope input{max-width:100%}
+@media(max-width:560px){.paperFormat{margin:0 8px 12px;padding:12px}.paperFormat select{width:100%}}
+.prose .authorRef{margin:.7em 0;padding-left:1.6em;text-indent:-1.6em;font-size:.93em;overflow-wrap:anywhere}
+.prose .authorRef a{color:var(--green);text-decoration:underline;text-decoration-color:#becfc9;text-underline-offset:3px}
+#manuscriptInfo{font-variant-numeric:tabular-nums}
+#manuscriptInfo:empty{display:none}

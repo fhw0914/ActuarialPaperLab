@@ -197,6 +197,12 @@ export function innovationReport(job,lookup){
     if(step.terms?.length)lines.push('### 检索词',step.terms.join(' / '))
     if(read.length)lines.push('### 已读全文',...read.map(({doi,origin,pages},i)=>
       'S'+(i+1)+' · '+(lookup.get(doi)?.title||doi)+' · '+origin+' · '+pages+' 页　https://doi.org/'+doi))
+    if(step.cited?.length){
+      lines.push('### 正文实引文献与核对范围 · '+step.cited.length+' 篇',
+        ...step.cited.map(r=>r.id+' · '+r.label+' · '+r.title+'　https://doi.org/'+r.doi+'　'+
+          (r.scope==='full'?'全文核验':r.scope==='abstract'?'仅据摘要':'补充摘录')+(r.locator?' · '+r.locator:'')))
+    }
+    if(step.literatureWarnings?.length)lines.push('### 综述检索提示',...step.literatureWarnings)
     if(s?.ranking)lines.push('### 检索记录',(s.providers||[]).join('、'),...(s.warnings||[]),...s.ranking.map(p=>{
       const label=read.some(v=>v.doi===p.doi)?'已核验全文':'待核查'
       return label+' · '+(lookup.get(p.doi)?.title||'')+'　https://doi.org/'+p.doi+'　'+p.reason

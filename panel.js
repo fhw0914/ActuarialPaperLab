@@ -44,6 +44,12 @@ export function scopeNote(body,pairs){
   const list=ids=>ids.sort(sort).map(id=>'S'+id).join('、')
   const covered=new Set(pairs.map(p=>p.source))
   const cited=new Set([...String(body||'').matchAll(/\[S([1-9]\d{0,3})(?:,\s*p\.\s*\d+(?:,\s*¶\d+)?)?\]/g)].map(m=>+m[1]))
+  const refs=String(body||'').split(/^##\s+References\s*$/im)[1]||''
+  if(refs&&!cited.size){
+    const ids=new Set([...refs.matchAll(/https:\/\/doi\.org\/([^\s]+)/gi)].map(m=>m[1].toLowerCase()))
+    const verified=new Set(pairs.map(p=>p.doi?.toLowerCase()).filter(id=>ids.has(id)))
+    if(ids.size)return '书目中 '+ids.size+' 个 DOI 有 '+verified.size+' 个附定理与证明摘录。请按 DOI 对照作者和年份，其余文献及摘录外的主张须另查原文。'
+  }
   const missing=[...cited].filter(id=>!covered.has(id))
   return '摘录来自 '+list([...covered])+'。'+(missing.length?'稿件中的 '+list(missing)+' 未附摘录，须另查原文。':'')+
     '同一论文的其他页码和主张仍需核对。'

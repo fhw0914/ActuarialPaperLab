@@ -67,12 +67,12 @@ def request(method,path,body=None,**extra):
     return result.status,data
 try:
     with patch('lab.connected',return_value=True):
-        assert json.loads(request('GET','/lab/status')[1])['version']==8
+        assert json.loads(request('GET','/lab/status')[1])['version']==9
         for name in lab.ASSETS:
             assert request('GET','/'+name)[0]==200
         for path in ['/.local/v6-example.json','/.local/v5-example.json','/.local/v4-example.json','/.local/example.json','/.env','/../scripts/lab.py','/scripts/export_pdf.py']:
             assert request('GET',path)[0]==404
-    for name in ('edition','case6','case5','case4','expand','scenarios','simulate','reproduce'):
+    for name in ('edition','case6','case5','case4','expand','literature','scenarios','simulate','reproduce'):
         assert request('POST','/lab/'+name,{'test':1},**{'X-Lab-Session':'bad'})[0]==403
     with patch('lab.CASE6', lab.ROOT/'app.js'),patch('lab.EDITION',lab.ROOT):
         for name in ['app.js','../app.js',None,{'bad':True}]:
@@ -81,6 +81,9 @@ try:
     with patch('expand.expand',return_value={'papers':[]}) as search:
         assert request('POST','/lab/expand',{'terms':['tail dependence'],'seeds':[]})[0]==200
         search.assert_called_once_with(['tail dependence'],[])
+    with patch('literature.literature',return_value={'records':[]}) as cited:
+        assert json.loads(request('POST','/lab/literature',{'terms':['frequency'],'dois':[]})[1])=={'records':[]}
+        cited.assert_called_once_with(['frequency'],[])
     plan=dict(scenario='pool',seed=148,draws=10000,grid=[0,0.5,1],params={})
     rows=json.loads(request('POST','/lab/simulate',{'plan':plan})[1])
     assert len(rows['rows'])==3 and rows['plan']==plan
@@ -98,4 +101,4 @@ finally:
     server.shutdown()
     server.server_close()
     worker.join()
-print('V8 HTTP session, private storage boundaries and PDF export contract passed.')
+print('V9 HTTP session, private storage boundaries and PDF export contract passed.')

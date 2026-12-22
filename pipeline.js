@@ -5,6 +5,7 @@ import {broaden,register,adjust} from './frontier.js'
 import {scrutinize} from './theorem.js'
 import {planExperiment} from './numerical.js'
 import {discover} from './discovery.js'
+import {prepareLiterature,labelReferences} from './journal.js'
 import {assess, manuscript, writePaper, readPaper} from './research.js'
 
 export const phases=['扩展检索','全文精读','理论评估','理论推导','算例与写作','逐轮评改','导出稿件']
@@ -244,15 +245,18 @@ export async function runPipeline(job,io,engine=defaults){
       }
       return job.experiment
     }
-    const body=await engine.manuscript({...params,sections:job.sections,experiment:v4&&(!v7||job.numerical)?experiment:null},
-      call('draft'),line=>step(job.experiment||v7&&job.sections.core?4:3,line))
+    const literature=job.journalLength?await prepareLiterature(job,sources,io,call('search'),step):null
+    const body=await engine.manuscript({...params,sections:job.sections,literature,experiment:v4&&(!v7||job.numerical)?experiment:null},
+      call('draft'),line=>step(job.experiment||v7&&(job.sections.core||job.sections.longform?.parts?.core)?4:3,line))
     check()
     const refs=job.read.map(r=>r.doi)
+    if(literature)job.cited=labelReferences(literature.filter(r=>body.includes('https://doi.org/'+r.doi+'\n')||body.endsWith('https://doi.org/'+r.doi)))
+      .map(({id,doi,scope,title,locator,label,provider,authors,journal,year,volume,issue,pages})=>({id,doi,scope,title,locator,label,provider,authors,journal,year,volume,issue,pages}))
     delete job.sections
     job.docId=job.id
     job.doc={id:job.id,time:Date.now(),body,title:titleOf(body),journal,lang:'en',topic,
       versions:[{time:Date.now(),body,label:'英文初稿'}],selected:[],round:0,deep:true,refs,requiredRefs:[...refs],
-      study:{assessment:job.assessment,critique:job.critique,innovation:job.innovation,numericalNote:job.numericalNote,history:job.history,external:job.external,searchLog:job.searchLog,
+      study:{cited:job.cited,literatureWarnings:job.literatureWarnings,assessment:job.assessment,critique:job.critique,innovation:job.innovation,numericalNote:job.numericalNote,history:job.history,external:job.external,searchLog:job.searchLog,
         originalTopic:job.topic,direction:topic,skipped:job.skipped,experiment:job.experiment,firstAssessment:job.firstAssessment,terms:job.terms,read:job.read,nearby:job.matches.filter(d=>!refs.includes(d)).slice(0,15)}}
     job.savedAt=job.doc.time
     save(job,true)

@@ -1,5 +1,6 @@
 import {insertSimulation,assertExperiment} from './numerical.js'
 import {proofNotice,substantiveSpan} from './theorem.js'
+import {typesetArticle} from './journal.js'
 // All model I/O goes through ask(prompt). Source documents and model responses
 // are untrusted data. Nothing here reads a file or executes generated code.
 const LIMIT = 35000
@@ -437,7 +438,7 @@ and inline citations verbatim. Preserve the title unless directly challenged. Re
 and cross-references after each change. Narrow an unsupported claim instead of fabricating results or a proof.
 Return the complete revised text, never just the changed passages or an explanation of edits.`
 
-const patchTask = researchRules + `
+const patchInstructions = `
 The region between <!-- actuarial-simulation --> and <!-- /actuarial-simulation --> is immutable output of a local program. Never alter its table, parameters or caption. Discuss inconsistencies separately and do not invent replacement results.
 The chart is already drawn from the table at display and PDF export time. Never add a second version, a placeholder, SVG, HTML, image links or drawing instructions even if a reviewer asks to draw the chart.
 If partCount is 1, this is the entire manuscript. Otherwise this is one fragment of a long manuscript.
@@ -449,6 +450,13 @@ Use unique, non-overlapping exact before spans from text, preserving whitespace.
 text. Preserve all headings, proof details and the bibliography. Do not touch existing references.
 Escape mathematical backslashes, double quotes and newlines in JSON. If no justified local change can be
 made return {"edits":[]}.`
+const patchTask = researchRules + patchInstructions
+const journalPatchTask = guard + `
+This paper uses author–year citations. Preserve each parenthetical and narrative citation verbatim,
+including year suffixes, in its original section and order. The source IDs and page locators in the notes
+are for verification only. Never put them in the manuscript or add a new citation. Treat excerpts as
+limited evidence. Narrow an unsupported statement. Preserve the numbered results, proofs, appendices
+and reference list. Do not invent results, calculations, literature, data or evidence.` + patchInstructions
 
 function issuesFrom(raw, manuscript, sources) {
   const obj = decode(raw)
@@ -559,25 +567,30 @@ export async function writePaper({mode,topic = '',journal = 'IME',sources = [],t
     })
   }
   const task = mode === 'review' ? reviewTask : mode === 'draft' ? draftTask : reviseTask
+  const structure = mode !== 'draft' && /^## Abstract\b/im.test(text) && referencesHeading.test(text)
+    ? numberedHeadings(text).join(',') : ''
+  const journalArticle = structure === '1,2,3,4,5,6,7,8'
+  const protectedArticle = mode === 'revise' && (journalArticle || structure === '1,2,3,4,5,6')
+  const editsTask = journalArticle ? journalPatchTask : patchTask
   // Reserve enough space for the longer of the revision prompts, and the
   // largest possible part indices. A complete short manuscript takes one call.
-  const worst = mode === 'revise' && patchTask.length > task.length ? patchTask : task
+  const worst = mode === 'revise' && editsTask.length > task.length ? editsTask : task
   // Keep typical research manuscripts together, especially proofs that
   // refer to assumptions in earlier sections. Very large inputs still chunk.
-  const limit = mode !== 'draft' && text.includes('<!-- actuarial-simulation -->') && text.length<=70000 ? 95000 : mode !== 'draft' && text.length >= 15000 && text.length <= 35000 ? 60000 : LIMIT
+  const limit = journalArticle ? 85000 :
+    mode !== 'draft' && text.includes('<!-- actuarial-simulation -->') && text.length<=70000 ? 95000 :
+    mode !== 'draft' && text.length >= 15000 && text.length <= 35000 ? 60000 : LIMIT
   const room = contextBudget(worst,{...input, text:'', part:999999, partCount:999999},limit)
   const notesRoom = Math.min(room-1200,Math.max(8500,room-JSON.stringify(text).length))
   const pack = evidencePack(sources,notesRoom)
   const parts = split(text,room-JSON.stringify(pack).length)
   if (!parts.length) parts.push({start:0,text:''})
   if (parts.length > 1 && mode === 'draft') throw new Error('起草说明过长，请精简说明或使用整稿评阅。')
-  const protectedArticle = mode === 'revise' && numberedHeadings(text).join(',') === '1,2,3,4,5,6' &&
-    /^## Abstract\b/im.test(text) && referencesHeading.test(text)
   const patch = mode === 'revise' && (parts.length > 1 || protectedArticle)
   const used = new Set(), issues = [], revised = []
   for (const [index,part] of parts.entries()) {
     const payload = {...input,text:part.text,sources:pack,part:index+1,partCount:parts.length}
-    const raw = await request(ask,patch ? patchTask : task,payload,limit)
+    const raw = await request(ask,patch ? editsTask : task,payload,limit)
     if (mode === 'review') {
       issues.push(...issuesFrom(raw,part.text,pack))
     } else if (patch) {
@@ -590,11 +603,11 @@ export async function writePaper({mode,topic = '',journal = 'IME',sources = [],t
   const result = revised.join('')
   if(mode==='revise')assertExperiment(text,result)
   if (mode === 'revise' && result.trim() === text.trim()) throw new Error('没有得到有依据的修改，原稿保持不变。')
-  if (protectedArticle) preserveArticle(text,result)
+  if (protectedArticle) preserveArticle(text,result,journalArticle)
   return finishManuscript(result,text,pack,used)
 }
 
-function preserveArticle(original,result) {
+function preserveArticle(original,result,journalArticle) {
   const bibliography = original.slice(original.search(referencesHeading))
   if (!result.endsWith(bibliography)) throw new Error('修订改变了原始书目，未替换原稿。')
   const required = original.match(/^#{1,2} .+$|\[S\d+, p\. \d+(?:, ¶\d+)?\]/gm) || []
@@ -603,9 +616,70 @@ function preserveArticle(original,result) {
   if (oldParts.length !== next.length || oldParts.some((part,i) => next[i].length < 0.55 * part.length)) {
     throw new Error('修订导致章节大幅缺失，未替换原稿。')
   }
+  if (journalArticle) return preserveJournal(original,result,bibliography)
   checkSection(result.slice(0,result.search(/^## 2\b/m)),'opening')
   checkSection(result.slice(result.search(/^## 2\b/m),result.search(/^## 4\b/m)),'core')
   checkSection(result.slice(result.search(/^## 4\b/m),result.search(referencesHeading)),'application')
+}
+
+// Recover the exact narrative labels emitted by journal.referenceLine. Matching
+// the longest family name first distinguishes e.g. "Youn Ahn" from "Ahn".
+function narrativeLabels(bibliography) {
+  const labels=[]
+  for(const [,names,year] of bibliography.matchAll(/^(.+?), ((?:18|19|20)\d{2}[a-z]*)\./gm)){
+    const family=names.split(', ').filter(s=>!/^(?:\p{L}\.-?)+$/u.test(s))
+    if(!family.length)continue
+    const author=family.length>2?family[0]+' et al.':family.join(' and ')
+    labels.push(author+' ('+year+')')
+  }
+  return labels.sort((a,b)=>b.length-a.length)
+}
+
+function citationSequence(text,labels) {
+  const tokens=[]
+  const pattern=/\((?:(?=[^()\n]*\p{L})[^()\n]*[, ])?(?:18|19|20)\d{2}[a-z]*\)|\[\s*(?:[SN]\s*\d|@)[^\]\n]*\]|\[\d+\]/gu
+  for(const m of text.matchAll(pattern)){
+    if(!/^\(\d/.test(m[0])){tokens.push(m[0]);continue}
+    const end=m.index+m[0].length
+    const known=labels.find(label=>text.endsWith(label,end)&&!/\p{L}/u.test(text[end-label.length-1]||''))
+    // An imported bibliography may use initials first or a different style.
+    const fallback=text.slice(0,m.index).match(/[\p{L}\p{M}'’.-]+(?: et al\.| (?:and|&) [\p{L}\p{M}'’.-]+)?\s*$/u)
+    tokens.push(known||(fallback?.[0]||'')+m[0])
+  }
+  return tokens.join('\n')
+}
+
+// Protect the actual article outline, including optional appendices and
+// independently numbered proofs. Unlike the shorter six-section format, an
+// eight-section paper can have more than one main theorem.
+function preserveJournal(original,result,bibliography) {
+  if(result.slice(result.search(referencesHeading))!==bibliography)
+    throw new Error('修订改变了原始书目，未替换原稿。')
+  const labels=narrativeLabels(bibliography)
+  const splitSections=s=>s.slice(0,-bibliography.length).split(/(?=^#{1,6} )/m)
+  const before=splitSections(original),after=splitSections(result)
+  const heading=s=>s.split('\n',1)[0]
+  if(before.length!==after.length||before.some((s,i)=>heading(s)!==heading(after[i])))
+    throw new Error('修订改变了章节、附录或小节标题，未替换原稿。')
+  const resultLabel=/^[*_]*(?:(?:Theorem|Proposition|Corollary|Lemma)\s+\d+(?:\.\d+)*|Proof(?: of (?:Theorem|Proposition|Lemma|Corollary) \d+)?|Keywords)\b(?=[*_.:]| *\(|$)/gim
+  const results=s=>(s.match(resultLabel)||[]).join('\n')
+  for(const [i,s] of before.entries()){
+    const changed=after[i]
+    if(s===changed)continue
+    if(citationSequence(s,labels)!==citationSequence(changed,labels))
+      throw new Error('修订改变了原有作者年份引文或加入了编号引文，未替换原稿。')
+    for(const m of changed.matchAll(resultLabel)){
+      if(!/\bProof\b/i.test(m[0]))continue
+      const start=m.index+m[0].length
+      const proof=changed.slice(start,start+300).replace(/^[\s*_.:—]+/,'')
+      if(!proof||proofNotice(proof)||proofNotice('Proof '+proof))
+        throw new Error('修订省略了原有证明，未替换原稿。')
+    }
+    const displays=(changed.match(/\$\$/g)||[]).length
+    if(results(s)!==results(changed) || displays%2 || /\$\$/.test(s)&&!displays ||
+       s.trim().length>heading(s).length&&changed.trim()===heading(s))
+      throw new Error('修订遗漏了编号结果、证明、公式或小节内容，未替换原稿。')
+  }
 }
 
 const assessmentTask = researchRules + `
@@ -855,7 +929,7 @@ function claimsExperiment(raw){
     /\bour (?:(?:monte carlo|simulation|numerical|empirical) (?:stud(?:y|ies)|experiments?|results|estimates)|simulations?|experiments?) (?:used|reported|yielded|confirmed|revealed|demonstrated|(?:show|confirm|reveal|demonstrate)s?)\b/i.test(text)
 }
 
-export async function manuscript({topic, journal='IME', sources=[], assessment,critique,sections={},experiment=null},ask,progress=()=>{}) {
+export async function manuscript({topic, journal='IME', sources=[], assessment,critique,sections={},experiment=null,literature=null},ask,progress=()=>{}) {
   if (!['advance','conditional'].includes(assessment?.verdict)) throw new Error('创新性审查尚未通过，已停止写作。')
   if (assessment.rows?.some(row=>proofNotice(row.argument?.quote)))
     throw new Error('对照的证明片段仅说明证明被省略或另附，请补充证明全文后重新评估。')
@@ -865,6 +939,16 @@ export async function manuscript({topic, journal='IME', sources=[], assessment,c
   const grounding = supports(requireText(assessment.comparison,'审查原文对照'),full)
   const compared = new Set([...grounding.papers].filter(id=>eligible.has(id)))
   if (compared.size < 2) throw new Error('审查依据与当前文献不符，请重新审查。')
+  if(literature){
+    if(literature.length<20||sources.some((s,i)=>literature[i]?.doi!==s.paper.doi.toLowerCase()||literature[i].id!=='S'+(i+1)))
+      throw new Error('长稿文献集与原始精读记录不符，请重新核对。')
+    const {longManuscript}=await import('./longform.js')
+    const raw=await longManuscript({topic:question,journal,sources,assessment,critique,sections,experiment,literature},ask,progress)
+    if(!sections.rebuildExperiment&&!experiment&&claimsExperiment(raw))throw new Error('理论稿含未执行的实验声明，请核对算例。')
+    const used=new Set([...raw.matchAll(/\[(S\d+)(?::n)?\]/g)].map(m=>m[1]))
+    if([...compared].filter(id=>used.has(id)).length<2)throw new Error('长稿遗漏了用于命题对照的两篇精读来源。')
+    return typesetArticle(raw,literature).body
+  }
   const proposal = {verdict:assessment.verdict}
   for (const key of ['title','comparison','gap','challenge','plan']) {
     proposal[key] = requireText(assessment[key],'审查内容').split('\n待补读题录 · ')[0]

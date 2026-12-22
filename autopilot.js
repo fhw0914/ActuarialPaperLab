@@ -2,11 +2,14 @@ import {previewBlock,simulationBlock} from './numerical.js'
 import {starter} from './starter.js'
 import {innovationReport as exportAssessment,accountForCall,usageRows} from './workspace.js'
 import {phases,createJob,runPipeline,continueToDraft,priorObjection} from './pipeline.js'
+import {addSupplements,labelReferences,literatureGap} from './journal.js'
 import {journals,fmt} from './library.js'
 
 const key='apl-v3-latest'
 const $=s=>document.querySelector(s)
 const e=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))
+const longDescription='目标 7,500–9,500 英文词。全文用于核验命题，摘要用于扩展综述。按作者与年份引用，逐节写作会增加用量。'
+const briefDescription='集中讨论核心命题与算例，引用已精读的文献。'
 const examples=['重尾风险下的最优再保险','随机死亡率与长寿风险','相依赔款的准备金估计']
 const button=(action,content,cls='btn sm')=>`<button type="button" class="${cls}" data-flow="${action}">${content}</button>`
 const options=(values,current,suffix='')=>values.map(v=>`<option value="${v}" ${v===current?'selected':''}>${v}${suffix}</option>`).join('')
@@ -126,7 +129,7 @@ export function autopilot(ui){
     if(!resume&&!topic){editTopic('');return ui.toast('请先填写研究方向。')}
     if(!local){
       // Fragments stay in the browser. Opening a link never starts a paid task.
-      const settings=new URLSearchParams({topic,limit:$('#flowLimit').value,stage:$('#goal').value,numerical:$('#flowNumerical').value,journal:$('#flowJournal').value,cycles:$('#flowCycles').value})
+      const settings=new URLSearchParams({topic,limit:$('#flowLimit').value,stage:$('#goal').value,numerical:$('#flowNumerical').value,journal:$('#flowJournal').value,cycles:$('#flowCycles').value,format:$('#paperFormat').value})
       window.location.href=localURL+'/#research/'+encodeURIComponent(settings.toString())
       return
     }
@@ -137,6 +140,7 @@ export function autopilot(ui){
       job=createJob(topic,Number($('#flowLimit').value),0,$('#flowJournal').value,Number($('#flowCycles').value),{
         numerical:$('#flowNumerical').value==='1',stopAfterAssessment:$('#goal').value==='assess'
       })
+      job.journalLength=$('#paperFormat').value==='long'
       const box=$('#priorObjection')
       if(box?.checked){
         job.prior=priorObjection(ui.projects.get(box.value))
@@ -147,8 +151,21 @@ export function autopilot(ui){
       if(!saved||deleting.has(saved.id))return ui.toast('课题已删除或正在删除。')
       if(saved.status!==(draft?'assessed':'paused'))return ui.toast('课题状态已变化，请重新打开。')
       job=structuredClone(saved)
+      const gap=literatureGap(job)
+      if(gap)job.sections.longform.evidenceGap=gap
       if(job.docId)job.doc=ui.getDoc(job.docId)
       if(draft)continueToDraft(job)
+      if($('#literatureFile')?.files?.length){
+        const file=$('#literatureFile').files[0]
+        if(file.size>600000)throw new Error('请上传小于 600 KB 的文献 JSON 文件。')
+        let imported
+        try{imported=JSON.parse(await file.text())}
+        catch{throw new Error('无法读取文献表，请上传有效的 JSON 数组。')}
+        if(running||ui.busy()||deleting.has(saved.id)||state?.id!==saved.id||
+          ui.projects.get(saved.id)?.updated!==saved.updated||$('#literatureFile')?.files?.[0]!==file)
+          return ui.toast('任务或所选文件已变化，请重新核对。')
+        addSupplements(job,imported)
+      }
     }
     const run={job}
     running=run
@@ -190,6 +207,7 @@ export function autopilot(ui){
           current()
           return await runPipeline(job,{...ui,ask:budget,check:verify,save,
             retrieve:doi=>ui.retrieve(doi,signal),expand:ui.expand&&((terms,seeds)=>ui.expand(terms,seeds,signal)),
+            literature:ui.literature&&((terms,dois)=>ui.literature(terms,dois,signal)),
             scenarios:ui.scenarios&&(()=>ui.scenarios(signal)),simulate:ui.simulate&&(plan=>ui.simulate(plan,signal))})
         }finally{signal.removeEventListener('abort',abort)}
       },true,(usage,stage,ms)=>{
@@ -388,6 +406,38 @@ export function autopilot(ui){
       </details>`:''}
       ${gaps?`<div class="scopeAlert">${icon('info',15)}<span>${gaps} 项外部检索未完成。已保留其他来源的结果，请在近邻论文中核对范围。</span></div>`:''}`
   }
+  function journalScope(j){
+    const gap=literatureGap(j)
+    const records=j.literature||[]
+    const cited=Array.isArray(j.cited)?new Map(j.cited.filter(r=>typeof r?.doi==='string')
+      .map(r=>[r.doi.toLowerCase(),r.label])):null
+    if(cited&&[...cited.values()].some(v=>!v)){
+      // Early V9 projects stored the DOI, but no final author-year label.
+      try{
+        const used=records.filter(r=>cited.has(r.doi.toLowerCase()))
+        for(const r of labelReferences(used))if(!cited.get(r.doi))cited.set(r.doi,r.label)
+      }catch{} // Keep older reports readable even with incomplete metadata.
+    }
+    const entry=r=>{
+      const id=String(r.doi).toLowerCase()
+      const status=cited?(cited.has(id)?'正文实引 · ':'未引用 · '):'候选 · '
+      return `<p><b>${status}${r.scope==='full'?'精读全文':r.scope==='abstract'?'限摘要':'补充摘录'}</b>　${e(cited?.get(id)||r.label)} · ${e(r.title)}
+         <a class="textLink" target="_blank" rel="noreferrer" href="https://doi.org/${e(r.doi)}">DOI</a></p>`
+    }
+    return `<div class="journalScope">
+      <strong>期刊长稿 · 作者—年份制${cited?' · 实引 '+cited.size+' 篇':''}</strong>
+      ${records.length?`<details><summary>${records.length} 篇候选文献 · ${cited?'查看引用情况和证据范围':'查看证据范围'}</summary>
+        ${records.map(entry).join('')}</details>`:''}
+      ${(j.literatureWarnings||[]).map(w=>`<small>${e(w)}</small>`).join('')}
+      ${!running&&['assessed','paused'].includes(j.status)&&!j.docId&&(!j.sections?.longform||gap)?`<details ${gap?'open':''}>
+        <summary>${gap?'补充缺失的研究依据':'补充文献 · 可选'}</summary>
+        ${gap?.reason&&!j.message?.includes(gap.reason)?'<p>待核对的内容　'+e(gap.reason)+'</p>':''}
+        ${gap?`<p>${j.pendingLiterature?.length?'已暂存 '+j.pendingLiterature.length+' 篇待筛选资料，重新选择文件将替换这批待筛选资料。':'不选文件会用原有文献重试。'}选好文件后点击「继续上次任务」，将按缺证原因筛选并追加最多 8 篇新文献，从缺证章节继续。已通过的章节、原引用编号和已执行的模拟保留。</p>`:''}
+        <p>上传 JSON 数组，每条含 doi、title、authors、year、journal 和至少 60 字符的 note。最多 80 条，文件不超过 600 KB。题名和内容说明将发送给模型筛选，补录仅用作摘录。</p>
+        <input type="file" accept=".json" id="literatureFile" aria-label="补充文献 JSON">
+      </details>`:''}
+    </div>`
+  }
   function report(){
     const j=state
     if(!j)return ''
@@ -399,6 +449,7 @@ export function autopilot(ui){
       ${j.prior?`<details class="previousCheck"><summary>本次评估带入的上轮异议</summary>
         <p>${e(j.prior.challenge)}</p>
         ${ui.projects.get(j.prior.id)?`<a class="textLink" href="#research/project=${e(j.prior.id)}">查看上轮报告</a>`:''}</details>`:''}
+      ${j.journalLength?journalScope(j):''}
       ${!running?`<div class="actions workNav">${button('download','导出研究报告')}
         ${button('adjust','以此为基础调整问题')}${button('new','新建其他课题')}</div>`:''}
       ${d?`<div class="flowDraft"><h3>${e(d.title)}</h3><div class="actions">
@@ -486,6 +537,10 @@ export function autopilot(ui){
             <label>目标期刊<select id="flowJournal"><option value="">自动匹配</option>${options(Object.keys(journals),journal)}</select></label>
             <label>论文类型<select id="flowNumerical"><option value="0">理论研究</option><option value="1" ${numerical?'selected':''}>理论与模拟</option></select></label>
           </div></div>
+          <div class="paperFormat"><label for="paperFormat">成稿规格</label>
+            <select id="paperFormat"><option value="long">期刊长稿 · 20–30 篇参考文献</option><option value="brief" ${handoff?.get('format')==='brief'?'selected':''}>短篇研究稿</option></select>
+            <small id="formatDescription">${handoff?.get('format')==='brief'?briefDescription:longDescription}</small>
+          </div>
           <div class="cycleHint">${icon('info',15)}<span id="flowSummary" aria-live="polite">${batchHint(cycles)}</span></div>
         </fieldset>
         <div class="suggestionsRow">试试${examples.map((t,i)=>button('idea'+i,t,'tryIdea')).join('')}</div>
@@ -529,7 +584,7 @@ export function autopilot(ui){
       const suggestion=state.critique?.nextTopic||(!state.assessment?.template&&state.assessment?.nextTopic)
       return ui.navigate('research',new URLSearchParams({topic:suggestion||state.direction||state.topic,
         stage:'assess',journal:state.journal||'',limit:state.limit,cycles:state.cycles||0,
-        numerical:state.numerical?'1':'0',prior:priorObjection(state)?.id||''}).toString())
+        numerical:state.numerical?'1':'0',prior:priorObjection(state)?.id||'',format:state.journalLength===false?'brief':'long'}).toString())
     }
     if(command==='draft')return start(true,true).catch(err=>ui.toast(err.message))
     if(command==='download')return ui.download('研究与理论创新评估.md',exportAssessment(state,lookup))
@@ -550,6 +605,7 @@ export function autopilot(ui){
     previewTimer=setTimeout(()=>{if(ev.target.isConnected)preview(ev.target.value)},350)
   })
   document.addEventListener('change',ev=>{
+    if(ev.target.id==='paperFormat')$('#formatDescription').textContent=ev.target.value==='long'?longDescription:briefDescription
     if(ev.target.id==='flowCycles')$('#flowSummary').textContent=batchHint(Number(ev.target.value))
     if(ev.target.matches('.cyclePager input'))showRound(ev.target.closest('[data-archive]'),Number(ev.target.value))
   })

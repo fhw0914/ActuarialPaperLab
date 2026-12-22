@@ -4,16 +4,16 @@ import {chartTex} from './numerical.js'
 
 const preamble = String.raw`% Compile with XeLaTeX or Tectonic. No external bibliography required.
 \documentclass[11pt,a4paper]{article}
-\usepackage[margin=29mm,top=30mm,bottom=30mm,headheight=15pt]{geometry}
+\usepackage[margin=26mm,top=26mm,bottom=26mm,headheight=15pt]{geometry}
 \usepackage{fontspec,amsmath,amssymb,booktabs,tabularx,xcolor}
 \newfontfamily\plotnumbers{lmroman10-regular.otf}
 \newcommand{\compactnumbers}{\plotnumbers\fontsize{8pt}{10pt}\selectfont}
 \usepackage[unicode,hidelinks]{hyperref}
-\definecolor{ink}{HTML}{183F35}
+\definecolor{ink}{HTML}{171717}
 \setlength{\parindent}{1.35em}
-\setlength{\parskip}{2pt plus 1pt}
+\setlength{\parskip}{1pt plus 1pt}
 \setlength{\emergencystretch}{3em}
-\linespread{1.07}
+\linespread{1.02}
 \frenchspacing
 \raggedbottom
 \widowpenalty=9000
@@ -35,7 +35,7 @@ const preamble = String.raw`% Compile with XeLaTeX or Tectonic. No external bibl
   \vspace{.65em}{\raggedright\LARGE\bfseries\color{ink}#1\par}\vspace{.65em}}
 \newenvironment{summary}{\begin{quote}\small\noindent
   {\bfseries\color{ink}Abstract.}\enspace\ignorespaces}{\end{quote}}
-\newcommand{\referenceitem}{\par\smallskip\noindent\hangindent=2em\hangafter=1\relax}
+\newcommand{\referenceitem}{\par\small\smallskip\noindent\hangindent=2em\hangafter=1\relax}
 \newcolumntype{L}{>{\raggedright\arraybackslash}X}
 \newcolumntype{R}{>{\raggedleft\arraybackslash}X}
 `.trim()
@@ -85,7 +85,7 @@ perp mid nmid parallel partial nabla prime infty emptyset varnothing pm mp times
 oplus otimes odot land lor lnot wedge vee cap cup bigcap bigcup setminus backslash
 to gets mapsto rightarrow leftarrow Rightarrow Leftarrow longrightarrow longleftarrow
 leftrightarrow Leftrightarrow Longrightarrow Longleftrightarrow implies iff uparrow downarrow
-square Box blacksquare triangle colon dagger star ell hbar Re Im aleph nonumber notag tag
+top square Box blacksquare triangle colon dagger star ell hbar Re Im aleph nonumber notag tag
 `).trim().split(/\s+/))
 const environments = new Set('aligned gathered cases array matrix pmatrix bmatrix Bmatrix vmatrix Vmatrix smallmatrix'.split(' '))
 
@@ -118,7 +118,7 @@ function math(source, display = false) {
   return display ? '\\[\n' + result.trim() + '\n\\]' : '\\(' + result.trim() + '\\)'
 }
 
-const tokens = /\\\$|\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\((.+?)\\\)|\$(?!\s)((?:\\.|[^$\\\n])+?)(?<!\s)\$(?!\d)|\*\*(.+?)\*\*|\*([^*\n]+?)\*|\x60([^\x60\n]+)\x60|(https?:\/\/[A-Za-z0-9./_()~:;-]+)|\[(S\d+)(?:,\s*p\.\s*\d+,\s*¶\s*\d+|:E\d+)?\]/g
+const tokens = /\\\$|\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\((.+?)\\\)|\$(?!\s)((?:\\.|[^$\\\n])+?)(?<!\s)\$(?!\d)|\*\*(.+?)\*\*|\*([^*\n]+?)\*|\x60([^\x60\n]+)\x60|(https?:\/\/[A-Za-z0-9./_()~:;+-]+)|\[(S\d+)(?:,\s*p\.\s*\d+,\s*¶\s*\d+|:E\d+)?\]/g
 function inline(s, refs, nested = false) {
   let out = '', offset = 0
   for (const m of s.matchAll(tokens)) {
@@ -163,7 +163,7 @@ function numericChart(rows) {
   // discarded by chartTex. Do not pass user-authored headers or captions.
   // Older offline Tectonic caches do not contain lmroman9 or lcircle10.
   // Reuse the document's scalable Latin Modern face for labels and dots.
-  return chartTex(['| x |',...data.map(r=>'| '+r.join(' | ')+' |')].join('\n'))
+  return chartTex([rows[0][0]==='t'?'| t |':'| x |',...data.map(r=>'| '+r.join(' | ')+' |')].join('\n'))
     .replace('\\footnotesize','\\compactnumbers')
     .replaceAll('\\circle*{5}','\\makebox(0,0){\\normalfont\\normalsize\\textbullet}')
 }
@@ -251,7 +251,7 @@ export function toLatex(body) {
         scope = 'summary'
       } else {
         const cmd = level <= 2 ? 'section' : level === 3 ? 'subsection' : 'subsubsection'
-        const star = simulation || references || label !== clean || /^acknowledg/i.test(clean)
+        const star = simulation || references || label !== clean || /^(?:acknowledg|appendix\b)/i.test(clean)
         output.push('\\' + cmd + (star ? '*' : '') + '{' + inline(label,refs) + '}')
       }
       continue
