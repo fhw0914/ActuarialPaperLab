@@ -63,9 +63,9 @@ function fixture(list=[a,b,c,d],groups=[[a,b],[c,d]]){
   assert.deepEqual(r.sources.map(s=>s.paper.doi),[a.doi,c.doi])
   assert.deepEqual(r.skipped.map(s=>s.doi),[b.doi])
 }
-for(const limit of [1,6,2.5,'3',null]){
+for(const limit of [1,13,2.5,'3',null]){
   const s=fixture()
-  await assert.rejects(s.run({limit}),/2–5/)
+  await assert.rejects(s.run({limit}),/2–12/)
   assert.equal(s.calls.length,0)
 }
 
@@ -278,4 +278,75 @@ for(const error of [new Error('本机服务已重启'),new Error('请在本机�
   assert.equal(result.sources.length,0)
   assert.ok(result.warnings.some(w=>w.includes('公开全文获取上限')))
 }
-console.log('Topic reading passed: ordered selection, genuine page checks, stale versions, fallback, interruption and bounded resume.')
+// Retain the entire previous round in its own order (not just three anchors).
+// A previously cached but newly introduced source counts once as a new DOI.
+{
+  const s=fixture(papers,[])
+  papers.forEach(p=>s.put(known(p)))
+  const previous=[g,c,a,b,d]
+  const prior=ids(previous)
+  const sourceOrder=ids(papers.slice().reverse())
+  const result=await s.run({diversified:true,seen:[...prior,prior[0].toUpperCase()],
+    initial:{...s.opts.initial,sourceOrder},limit:12})
+  assert.equal(result.sources.length,12)
+  assert.deepEqual(result.sources.slice(0,5).map(x=>x.paper.doi),prior)
+  assert.equal(result.freshCount,7)
+  assert.ok(result.sources.every(x=>x.reused))
+  assert.equal(s.calls.length,0)
+}
+
+// Unread old matches which were excluded in the new screen cannot fill any
+// gaps. A failed first choice for a missing journal leaves it uncovered.
+{
+  const s=fixture()
+  const list=papers.slice(0,9).map((p,i)=>({...p,journal:['IME','IME','SAJ','EXT','ASTIN','SAJ','NAAJ','IME','ASTIN'][i]}))
+  const [old,repeat,broken,external,astin,saj,naaj,oldTwo,rejected]=list
+  for(const p of list){
+    s.opts.lookup.set(p.doi,p)
+    if(p!==broken)s.put(p===rejected?item(p):known(p))
+  }
+  s.open(broken)
+  const current=shortlist([repeat,broken,external,astin,saj,naaj,rejected],[[rejected,repeat]])
+  const sourceOrder=ids([repeat,external,broken,astin,saj,naaj])
+  const result=await s.run({diversified:true,initial:{...current,sourceOrder},limit:6,
+    seen:ids([oldTwo,old]),refs:ids([rejected]),retrieve:async()=>{throw Error('PDF unavailable')}})
+  assert.deepEqual(result.sources.map(x=>x.paper.doi),ids([oldTwo,old,astin,saj,naaj,repeat]))
+  assert.equal(result.freshCount,4)
+  assert.deepEqual(ids(result.skipped),ids([broken]))
+  assert.equal(s.calls.length,0)
+  const empty=await s.run({diversified:true,initial:{...current,sourceOrder:[]},limit:6,
+    seen:ids([old]),refs:ids([rejected])})
+  assert.deepEqual(empty.sources.map(x=>x.paper.doi),ids([old]))
+  assert.equal(empty.freshCount,0)
+  assert.ok(empty.warnings.some(t=>t.includes('未达到')))
+}
+// Restore up to three explicitly verified references omitted from an older
+// cached queue. Prefer a new journal over a second selected paper from one.
+{
+  const s=fixture()
+  const list=papers.slice(0,7).map((p,i)=>({...p,journal:['SAJ','NAAJ','ASTIN','SAJ','IME','ASTIN','NAAJ'][i]}))
+  const [first,second,third,extra,ime,similar,wrong]=list
+  for(const p of list){s.opts.lookup.set(p.doi,p);s.put(known(p))}
+  const cached={...shortlist([third,similar,ime],[]),sourceOrder:ids([similar,third,ime])}
+  const r=await s.run({limit:5,diversified:true,initial:cached,refs:ids([first,second,third,extra])})
+  assert.deepEqual(r.sources.map(x=>x.paper.doi),ids([first,second,third,ime,similar]))
+  assert.equal(new Set(r.sources.slice(0,4).map(x=>x.paper.journal)).size,4)
+  assert.ok(r.sources.every(x=>x.reused))
+  assert.equal(s.calls.length,0)
+  s.shelf.get(second.doi).reading.evidence[0].end++
+  s.shelf.get(wrong.doi).paper={...wrong,title:'Conflicting bibliographic identity'}
+  const stale=await s.run({limit:3,diversified:true,initial:cached,refs:ids([second,wrong,first]),failed:new Set(ids([first]))})
+  assert.deepEqual(stale.sources.map(x=>x.paper.doi),ids([similar,ime,third]))
+}
+// Missing or damaged prior evidence is neither counted as new nor silently
+// admitted as a reading on the basis of a previous DOI alone.
+{
+  const s=fixture([a,b,c],[])
+  s.put(item(a));s.put(known(b));s.put(known(c))
+  const r=await s.run({limit:2,diversified:true,seen:ids([a,b])})
+  assert.deepEqual(r.sources.map(x=>x.paper.doi),ids([b,c]))
+  assert.equal(r.freshCount,1)
+  assert.equal(s.calls.length,0)
+  assert.deepEqual(ids(r.skipped),ids([a]))
+}
+console.log('Topic reading passed: selection, 12-source reuse, journal coverage, genuine page checks, fallback and bounded resume.')

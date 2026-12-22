@@ -168,3 +168,61 @@ const mount=(local=true,overrides={})=>{
 }
 delete globalThis.document
 console.log('Topic UI selection, switching, edits, DOI handoff, public mode, safe preview and export passed.')
+
+{
+  const {pensionExample:report}=await import('../topic-pension-example.js')
+  const seen=new Set(),editions=new Map(report.fullText.read.map(x=>[x.doi,x.pages]))
+  const journals=new Set(report.fullText.read.map(r=>lookup.get(r.doi)?.journal))
+  assert.ok(['IME','SAJ','NAAJ','ASTIN'].every(x=>journals.has(x)))
+  const hist=report.exploration.rounds
+  assert.ok(hist.length>=2)
+  assert.equal(hist[0].qualified.length,0)
+  for(const round of hist){
+    for(const d of round.added){assert.ok(!seen.has(d));seen.add(d)}
+    for(const a of [...round.ideas.map(x=>x.evaluation),...round.audit]){
+      if(!a)continue
+      for(const e of a.evidence)assert.ok(seen.has(e.doi)&&e.page>0&&e.page<=editions.get(e.doi))
+    }
+    for(const i of round.qualified){
+      const grade=round.ideas[i].evaluation
+      assert.ok(grade.innovation.score>=4&&grade.potential.score>=4&&round.added.length)
+      assert.ok(round.audit.some(a=>a.index===i&&a.verdict==='pass'))
+    }
+  }
+  assert.equal(seen.size,editions.size)
+  assert.doesNotMatch(JSON.stringify(report),/"(quote|text|abstract|note|key|start|end|prompt|url|reading|usage)":|\/Users\/|\.local\//)
+  const calls=[]
+  const {desk,el,jobs,click,downloads,requests,input}=mount(true,{examplePage:async(...args)=>calls.push(args)})
+  const start=desk.render()
+  assert.match(start,/#ideas\/pension/)
+  assert.match(start,/直到达标/)
+  const html=desk.render('pension')
+  assert.match(html,/养老金/)
+  assert.match(html,/选题调整记录/)
+  assert.doesNotMatch(html,/已选中，编辑问题|undefined|null/)
+  await click('proof:0:0')
+  assert.deepEqual(calls,[[0,0,true]])
+  const previous=hist[0].ideas[0]
+  await click('past:0:0')
+  assert.match(el.innerHTML,/第 1 轮 · 01/)
+  assert.ok(el.innerHTML.includes(previous.title))
+  input('topicBrief','旧题重写')
+  await click('choose:0')
+  assert.ok(!el.innerHTML.includes('旧题重写'))
+  await click('past:0:0')
+  assert.ok(el.innerHTML.includes('旧题重写'))
+  await click('export')
+  assert.ok(downloads[0][1].includes('旧题重写'))
+  assert.ok(downloads[0][1].includes('算例复算'))
+  assert.equal(jobs.length,0)
+  await click('continue')
+  assert.equal(new URLSearchParams(jobs[0][1]).get('idea'),previous.title)
+  assert.equal(new URLSearchParams(jobs[0][1]).get('stage'),'assess')
+  assert.equal(requests.length,0)
+  const pub=mount(false)
+  pub.desk.render('topic=养老金&limit=10&batch=3')
+  await pub.click('rank')
+  assert.deepEqual(pub.requests,[])
+  assert.match(decodeURIComponent(pub.messages[0]),/limit=10&batch=3/)
+}
+console.log('Pension recommendations, redaction, local evidence, history, selection and usage controls passed.')

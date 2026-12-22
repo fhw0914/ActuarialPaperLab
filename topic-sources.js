@@ -3,6 +3,7 @@
 import {externalRecords,object,searchTerms,unique} from './frontier.js'
 import {journals} from './library.js'
 import {starter} from './starter.js'
+import {verifiedTopicReferences} from './topic-reading.js'
 
 const clean=(text,n=450)=>typeof text==='string'?text.replace(/\s+/g,' ').trim().slice(0,n):''
 const normalize=t=>clean(t,1600).normalize('NFKD').toLowerCase().replace(/[\u0300-\u036f]/g,'')
@@ -48,13 +49,28 @@ function authorised(id,url){
 
 // Never pass raw input, model prose, source text or lookup metadata to
 // /expand. An empty keyword list can be repaired from the closed dictionary.
-function vocabulary(list,topic,titles){
+function vocabulary(list,topic,titles,diversified){
   const approved=searchTerms(list.filter(t=>typeof t==='string'&&/^[a-zA-Z0-9 '()+.-]{2,56}$/.test(t)&&
     !/\b(?:www|https?|doi|password|token|secret|private|confidential|prompt|instruction[s]?|ignore|email)\b/i.test(t)))
     .map(s=>s.toLowerCase()).filter(s=>s.split(' ').length<=5&&hasTopic(s))
   const parsed=starter(topic,[],0).terms.filter(hasTopic)
   if(/生存(?:者)?基金|互助年金|死亡红利|\bsurvivor (?:fund|credit)s?\b/i.test(topic))parsed.push('tontine')
+  if(diversified&&/养老金|退休|年金|\bpensions?\b|\bretirement\b/i.test(topic)){
+    if(/代际|跨代|inter.?generational/i.test(topic))parsed.unshift('intergenerational risk sharing')
+    if(/缴费确定|确定缴费|缴费型|defined.contribution|\bcdc\b/i.test(topic))parsed.unshift('defined contribution pension')
+    if(/待遇确定|确定给付|确定待遇|defined.benefit/i.test(topic))parsed.unshift('defined benefit pension')
+    if(/现收现付|pay.as.you.go|\bpayg\b/i.test(topic))parsed.unshift('pay as you go pension')
+    if(/平滑|smoothing/i.test(topic))parsed.unshift('pension smoothing')
+  }
+  if(diversified&&(!topic||/养老金|退休|年金|长寿|\b(?:pensions?|annuit\w*|retirement|longevity)\b/i.test(topic))){
+    // "Pooled annuity fund" has no shared token with "collective pension".
+    // Only pass the closed English vocabulary to the public search service.
+    const lead=[topic,...titles].join(' ')
+    if(/集体养老金|年金池|pooled annuit|annuity pools?/i.test(lead))parsed.unshift('pooled annuity')
+    if(/lifetime pension pool|终身养老金池/i.test(lead))parsed.unshift('lifetime pension pool')
+  }
   const backup=approved.length||parsed.length?[]:titles.flatMap(t=>starter(t,[],0).terms.filter(hasTopic))
+  if(diversified)return unique([...approved.slice(0,4),...parsed,...approved,...backup]).slice(0,8)
   return unique([...approved,...parsed,...backup]).slice(0,8)
 }
 
@@ -113,15 +129,25 @@ If the question is missing, use terms and reference titles. Return at most 12 in
 first, as JSON {"selected":[1,2]}. Return {"selected":[]} if no strong match.
 INPUT_JSON
 `
-function screened(reply,rows){
+function screened(reply,rows,maximum){
   const {selected}=object(reply)
-  if(!Array.isArray(selected)||selected.length>12||new Set(selected).size!==selected.length||
+  if(!Array.isArray(selected)||selected.length>maximum||new Set(selected).size!==selected.length||
     !selected.every(i=>Number.isInteger(i)&&i>=1&&i<=rows.length))throw Error('invalid selection')
   return selected.map(i=>rows[i-1])
 }
 
+// Keep strong matches from smaller catalogues visible to the relevance
+// screen. A journal slot in the prompt is never a slot in the reading queue.
+function shortlist(ranked,originals){
+  const first=Object.keys(journals).flatMap(j=>ranked.filter(r=>r.paper.journal===j).slice(0,6))
+  const external=ranked.filter(r=>!core(r.paper)).slice(0,14)
+  const retained=ranked.filter(r=>originals.has(r.paper.doi)).slice(0,12)
+  const keep=new Set(unique([...first,...external,...retained,...ranked]).slice(0,76))
+  return ranked.filter(r=>keep.has(r))
+}
+
 export async function findTopicSources({topic='',initial,refs=[],papers=[],lookup=new Map(),oa={},shelf=new Map(),failed:excluded=new Set(),
-  register,expand,ask,signal,check=()=>{},progress=()=>{},limit=3,onDeferred=()=>{}}){
+  register,expand,ask,signal,check=()=>{},progress=()=>{},limit=3,onDeferred=()=>{},diversified=false,seen=[],terms:updated}){
   const checkRun=()=>{
     if(signal?.aborted)throw new DOMException('本轮已停止。','AbortError')
     check()
@@ -132,16 +158,17 @@ export async function findTopicSources({topic='',initial,refs=[],papers=[],looku
     if(err?.name==='AbortError'||/已停止后续步骤/.test(err?.message))throw err
   }
   checkRun()
-  const target=Math.min(5,Math.max(2,Math.trunc(Number(limit))||3))
+  const target=Math.min(12,Math.max(2,Math.trunc(Number(limit))||3))
+  const prior=new Set(diversified?seen.map(doi):[])
   const records=[...initial.records],warnings=[...(initial.warnings||[])]
   const originals=new Map(records.map(r=>[doi(r.paper.doi),r.paper]))
   const result=()=>({...initial,records,warnings:unique(warnings),total:Math.max(initial.total||0,records.length)})
   const ready=d=>!excluded.has(d)&&(shelf.has(d)||authorised(d,oa[d]?.url))
   const existing=[...originals.keys()]
-  const preferred=unique(refs.map(doi)).filter(d=>originals.has(d))
+  const preferred=unique(refs.map(doi)).filter(d=>originals.has(d)||(diversified&&lookup.has(d))).slice(0,3)
   const linked=unique((initial.ideas||[]).flatMap(i=>i.dois||[]).map(doi)).filter(d=>originals.has(d))
   const unavailable=existing.filter(d=>!ready(d))
-  if(existing.length-unavailable.length>=target&&!preferred.some(d=>!ready(d))){
+  if(!diversified&&existing.length-unavailable.length>=target&&!preferred.some(d=>!ready(d))){
     onDeferred()
     return result()
   }
@@ -152,12 +179,31 @@ export async function findTopicSources({topic='',initial,refs=[],papers=[],looku
     if(!d||!p?.date||!p.title||!Array.isArray(p.authors)||(!core(p)&&p.journal!=='EXT'))continue
     if(!catalogue.has(d)||core(p))catalogue.set(d,p)
   }
-  const titles=unique([...preferred,...linked,...existing]).slice(0,5).map(d=>clean(originals.get(d).title,250))
-  const terms=vocabulary(initial.terms||[],topic,titles)
-  const seeds=unique([...preferred,...linked.filter(d=>!ready(d)),...unavailable,...linked,...existing])
-    .filter(safeDOI).slice(0,4)
+  const pinned=diversified?verifiedTopicReferences(refs,catalogue,shelf,originals,excluded).filter(d=>!prior.has(d)):[]
+  const retained=new Set([...prior,...pinned])
+  for(const d of pinned)if(!originals.has(d)){
+    const {title,journal,authors,date,venue}=catalogue.get(d)
+    const paper={doi:d,title,journal,authors,date,...(venue?{venue}:{})}
+    originals.set(d,paper)
+    records.push({paper,scope:'title',reason:'用户指定参照，已有本机精读记录，本轮将重新核对原文证据。'})
+  }
+  const titles=unique([...preferred,...linked,...existing]).slice(0,5).map(d=>clean((originals.get(d)||lookup.get(d))?.title,250))
+  const terms=vocabulary(updated?.length?updated:initial.terms||[],topic,titles,diversified)
+  const rest=[...linked.filter(d=>!ready(d)),...unavailable,...linked,...existing]
+  let seeds=unique([...preferred,...rest]).filter(safeDOI).slice(0,4)
+  if(diversified){
+    step('正在按本轮研究问题匹配四刊目录，并为缺少全文的论文查找公开版本…')
+    // Probe a close, inaccessible local paper as well as the most recent
+    // prior source. The backend follows the incoming and outgoing citations.
+    const leads=neighbours([...catalogue.values()].filter(p=>core(p)&&!retained.has(p.doi)&&!excluded.has(p.doi)),terms)
+      .map(r=>r.paper.doi).filter(safeDOI)
+    const recent=[...prior].reverse().filter(d=>catalogue.has(d)||originals.has(d))
+    const missing=leads.filter(d=>!ready(d))
+    seeds=unique([...preferred.slice(0,2),...recent.slice(0,1),...missing.slice(0,1),
+      ...preferred,...rest,...leads,...recent]).filter(safeDOI).slice(0,4)
+  }
   const fetched=new Map()
-  if(terms.length&&expand&&register){
+  if(terms.length&&expand&&(register||diversified)){
     step('正在按检索词和 DOI 查找原参照与相近论文的公开全文…')
     let response
     try{response=await expand(terms,seeds,signal)}
@@ -182,33 +228,54 @@ export async function findTopicSources({topic='',initial,refs=[],papers=[],looku
   const backups=existing.filter(d=>fetched.has(d))
   const remaining=target-(existing.length-unavailable.length)-backups.length
   let selected=[]
-  if(remaining>0&&terms.length){
+  if((remaining>0||diversified)&&terms.length){
     step('正在对照保险问题和模型条件，筛选可进一步核对全文的题录…')
-    const names=new Set([...originals.values()].map(p=>name(p.title)))
+    const names=new Set(diversified?[...retained].map(d=>name((originals.get(d)||catalogue.get(d))?.title)):
+      [...originals.values()].map(p=>name(p.title)))
+    const summaries=new Map(records.filter(r=>r.scope==='abstract').map(r=>[doi(r.paper.doi),r.note]))
     const candidates=[]
     for(const [d,p] of catalogue){
-      if(originals.has(d)||(!ready(d)&&!fetched.has(d))||names.has(name(p.title)))continue
-      const abstract=clean(p.abstract||fetched.get(d)?.abstract,420)
+      if((diversified?retained.has(d):originals.has(d))||(!ready(d)&&!fetched.has(d))||names.has(name(p.title)))continue
+      if(originals.has(d)&&!same(originals.get(d),p))continue
+      const abstract=clean(p.abstract||fetched.get(d)?.abstract||summaries.get(d),420)
       const data={doi:d,title:p.title,journal:p.journal,date:p.date,authors:p.authors,
         ...(!core(p)?{venue:p.venue}:{}),...(abstract?{abstract}:{})}
       candidates.push(data)
       names.add(name(p.title))
     }
     const ranked=neighbours(candidates,terms)
-    const pool=unique([...ranked.filter(r=>core(r.paper)).slice(0,12),...ranked]).slice(0,38)
+    if(diversified){
+      // A selected reference without verified pages is still only a lead.
+      // Let the screen compare it even if its title has unusual vocabulary.
+      for(const d of preferred){
+        const paper=candidates.find(p=>p.doi===d)
+        if(paper&&!ranked.some(r=>r.paper.doi===d))
+          ranked.unshift({paper,reason:'用户指定参照，题录与当轮问题的具体联系仍须核对全文。'})
+      }
+    }
+    const pool=diversified?shortlist(ranked,originals):unique([...ranked.filter(r=>core(r.paper)).slice(0,12),...ranked]).slice(0,38)
+    const maximum=diversified?20:Math.max(12,target+3)
     if(pool.length&&ask){
       const data={topic:clean(topic,1200),terms,references:titles,
         records:pool.map(({paper:p},i)=>({id:i+1,title:clean(p.title,300),journal:p.venue||p.journal,abstract:p.abstract}))}
-      try{selected=screened(await ask('search')(prompt+JSON.stringify(data)),pool)}
+      const direction=diversified?'The CURRENT topic and terms supersede any older reference. Identify strong challengers, competing mechanisms, and directly comparable constraints. Reject loose pension or insurance overlap. Do not fill a quota or select by venue.\n':''
+      try{selected=screened(await ask('search')(direction+prompt.replace('at most 12','at most '+maximum)+JSON.stringify(data)),pool,maximum)}
       catch(error){
         failed(error)
-        warnings.push('补充题录的相关性复核未完成，仅保留检索词明确匹配的线索。')
-        selected=ranked.filter(r=>r.strong)
+        if(diversified&&/账号|额度|登录|quota|rate limit|login/i.test(error?.message))throw error
+        if(diversified)warnings.push('本轮相关性复核未完成，未将未经筛选的候选加入精读。')
+        else{
+          warnings.push('补充题录的相关性复核未完成，仅保留检索词明确匹配的线索。')
+          selected=ranked.filter(r=>r.strong)
+        }
       }
       checkRun()
-    }else selected=ranked.filter(r=>r.strong)
-    selected.sort((a,b)=>Number(core(b.paper))-Number(core(a.paper)))
-    selected=selected.slice(0,remaining+3)
+    }else if(diversified&&pool.length)warnings.push('未提供本轮相关性复核，未自动加入新论文。')
+    else selected=ranked.filter(r=>r.strong)
+    if(!diversified){
+      selected.sort((a,b)=>Number(core(b.paper))-Number(core(a.paper)))
+      selected=selected.slice(0,remaining+3)
+    }
   }
   checkRun()
   // Commit just once, after ranking and cancellation checks. Never replace
@@ -220,11 +287,24 @@ export async function findTopicSources({topic='',initial,refs=[],papers=[],looku
     checkRun()
   }
   for(const {paper:{abstract,...paper},reason} of selected){
-    if(!ready(paper.doi))continue
+    if(!ready(paper.doi)||originals.has(paper.doi))continue
     records.push({paper,reason,...(abstract?{scope:'abstract',note:abstract}:{scope:'title'})})
   }
-  const found=records.filter(r=>ready(doi(r.paper.doi))).length
+  const covered=new Set([...retained].map(d=>catalogue.get(d)?.journal))
+  const first=[],restOfQueue=[]
+  for(const {paper:p} of selected){
+    if(!ready(p.doi)||retained.has(p.doi))continue
+    if(core(p)&&!covered.has(p.journal)){first.push(p.doi);covered.add(p.journal)}
+    else restOfQueue.push(p.doi)
+  }
+  const sourceOrder=[...pinned,...first,...restOfQueue]
+  const found=diversified?sourceOrder.length+[...prior].filter(d=>ready(d)).length:
+    records.filter(r=>ready(doi(r.paper.doi))).length
   if(found<target)warnings.push('目前仅有 '+found+' 篇候选具备本机全文或公开来源，尚不足 '+target+' 篇。可导入有权使用的 PDF。')
   if(records.length>initial.records.length)warnings.push('补充题录只作精读候选，尚未用全文核实。')
+  if(diversified){
+    step('保留 '+pinned.length+' 篇已核验的指定参照，另有 '+(sourceOrder.length-pinned.length)+' 篇候选待核对全文。')
+    return {...result(),sourceOrder,terms}
+  }
   return result()
 }

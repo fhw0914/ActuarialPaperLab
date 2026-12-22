@@ -87,3 +87,26 @@
  .readControl .btn{font-size:13px;padding-inline:10px}
  .lighterRoutes,.lighterRoutes button{font-size:12px}
 }
+
+/* Make the automation settings explicit at the point of starting a paid task. */
+.topicDesk .readControl{max-width:100%;gap:12px}
+.topicDesk .readControl select{color:var(--ink);background-color:white}
+.topicDesk .legacyTopic{text-align:right;padding:0 8px 22px;font-size:14px}
+.topicDesk .qualify{font-size:12px;line-height:1.5;margin-top:5px;color:#68796f}
+.topicDesk .qualify.recommended{color:#196444;font-weight:600}
+.topicDesk .topicUpgrade{justify-content:space-between}
+.topicDesk .topicDemo a{flex-shrink:0}
+@media(max-width:1110px){
+ .topicDesk .topicActions{flex-direction:column;align-items:start}
+ .topicDesk .readControl{width:100%}
+ .topicDesk .readControl .btn{margin-left:auto}
+}
+@media(max-width:620px){
+ .topicDesk .readControl{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+ .topicDesk .readControl label{display:grid;grid-template-columns:minmax(0,1fr);gap:5px}
+ .topicDesk .readControl .btn{grid-column:1/-1;width:100%}
+ .topicDesk .readControl label:only-of-type{grid-column:1/-1}
+ .topicDesk .topicTrail{gap:8px;line-height:1.5}
+ .topicDesk .topicDemo{padding-bottom:12px}
+ .topicDesk .legacyTopic{text-align:left}
+}

@@ -1,6 +1,7 @@
 // A comparison shortlist is not a reading. Only the registered DOI and pages
 // on the local shelf can supply a source, never a title, summary or OA URL.
 import {anchorDois} from './frontier.js'
+import {journals} from './library.js'
 import {validSource} from './pipeline.js'
 import {readPaper} from './research.js'
 
@@ -14,6 +15,19 @@ export function isCurrentReading(shelf,doi,key){
   const item=shelf?.get(doi)
   return !!(doi&&typeof key==='string'&&key.trim()&&identity(item,doi)&&
     item.reading?.key===key&&validSource(item,{doi}))
+}
+
+// Explicit references are separate from model-selected challengers. Keep
+// them even if the new search vocabulary misses their title, but a metadata
+// match alone cannot override the relevance screen.
+export function verifiedTopicReferences(refs,lookup,shelf,records,excluded){
+  return anchorDois(refs).filter(d=>{
+    const p=lookup.get(d),item=shelf.get(d)
+    if(excluded?.has(d)||p?.doi!==d||!titleKey(p.title)||
+       (records.has(d)&&titleKey(records.get(d).title)!==titleKey(p.title))||
+       (item?.paper?.title&&titleKey(item.paper.title)!==titleKey(p.title)))return false
+    return isCurrentReading(shelf,d,item?.reading?.key)
+  })
 }
 
 // Preserve the comparison order within each tier. A failed download must not
@@ -34,18 +48,30 @@ function choose(pending,preferred,groups,done){
   return best
 }
 
+// Recompute coverage after each successful verification. No slot is
+// reserved for a journal if its candidates failed or were screened out.
+function chooseChallenge(pending,prior,records,sources){
+  for(const d of prior)if(pending.has(d))return d
+  const covered=new Set(sources.map(s=>s.paper.journal))
+  for(const d of pending){
+    const j=records.get(d)?.journal
+    if(Object.hasOwn(journals,j)&&!covered.has(j))return d
+  }
+  return pending.values().next().value
+}
+
 const accountFailure=error=>error?.name==='AbortError'||
   /本机服务|解析器|账号|额度|登录|已停止|已取消|\b(?:quota|login|cancelled|aborted|rate limit)\b/i.test(error?.message||'')
 
-export async function readTopics({initial,refs=[],limit=3,lookup,oa={},shelf,update,retrieve,refill,
-  ask,signal,check=()=>{},progress=()=>{}}){
+export async function readTopics({initial,refs=[],limit=3,lookup,oa={},shelf,update,retrieve,refill,failed,
+  ask,signal,check=()=>{},progress=()=>{},diversified=false,seen=[]}){
   const guard=()=>{
     if(signal?.aborted)throw new DOMException('已停止本次精读。','AbortError')
     check()
   }
   const report=line=>{guard();progress(line);guard()}
   guard()
-  if(!Number.isInteger(limit)||limit<2||limit>5)throw new Error('每轮精读目标应为 2–5 篇。')
+  if(!Number.isInteger(limit)||limit<2||limit>12)throw new Error('每轮精读目标应为 2–12 篇。')
   if(!Array.isArray(initial?.records)||!Array.isArray(initial?.ideas))throw new Error('请先完成选题比较。')
   const preferred=anchorDois(refs)
   const records=new Map()
@@ -53,8 +79,21 @@ export async function readTopics({initial,refs=[],limit=3,lookup,oa={},shelf,upd
     const doi=idOf(r?.paper?.doi)
     if(doi&&!records.has(doi))records.set(doi,r.paper)
   }
+  const prior=new Set(diversified?seen.map(idOf).filter(Boolean):[])
+  const pinned=diversified?verifiedTopicReferences(preferred,lookup,shelf,records,failed):[]
+  const priority=new Set([...prior,...pinned])
+  // A fresh comparison need not repeat a past bibliography. Reuse only a
+  // named, still-verified copy; never open an unrelated item on the shelf.
+  for(const d of priority){
+    const p=lookup.get(d)
+    if(!records.has(d)&&p&&isCurrentReading(shelf,d,shelf.get(d)?.reading?.key))records.set(d,p)
+  }
   const groups=initial.ideas.map(idea=>new Set((idea.dois||[]).map(idOf).filter(Boolean)))
-  const pending=new Set([...preferred,...records.keys()])
+  const current=Array.isArray(initial.sourceOrder)?initial.sourceOrder.map(idOf):[...preferred,...records.keys()]
+  const pending=diversified?new Set([...priority,...current.filter(d=>records.has(d)&&!failed?.has(d))]):new Set([...preferred,...records.keys()])
+  // The normal refill returns unranked catalogue rows. Each diversified
+  // round has already queried both sources and excluded unselected leads.
+  if(diversified)refill=null
   const sources=[],skipped=[],warnings=[]
   const maxRequests=8*limit,maxDownloads=limit+4
   let requests=0,downloads=0
@@ -75,7 +114,8 @@ export async function readTopics({initial,refs=[],limit=3,lookup,oa={},shelf,upd
       }
       if(!pending.size)break
     }
-    const doi=choose(pending,preferred,groups,sources.map(s=>s.paper.doi))
+    const doi=diversified?chooseChallenge(pending,priority,records,sources):
+      choose(pending,preferred,groups,sources.map(s=>s.paper.doi))
     pending.delete(doi)
     const record=records.get(doi),entry=lookup.get(doi)
     if(!record||!entry||entry.doi!==doi||!titleKey(entry.title)||titleKey(entry.title)!==titleKey(record.title)){
@@ -83,6 +123,10 @@ export async function readTopics({initial,refs=[],limit=3,lookup,oa={},shelf,upd
       continue
     }
     const paper=metadata(entry)
+    if(priority.has(doi)&&!validSource(shelf.get(doi),paper)){
+      skip(doi,'既往全文或证据已缺失，未作为本轮新增论文。')
+      continue
+    }
     if(sources.some(s=>titleKey(s.paper.title)===titleKey(paper.title))){
       skip(doi,'同名论文已有精读记录，请核对是否为另一版。')
       continue
@@ -188,5 +232,6 @@ export async function readTopics({initial,refs=[],limit=3,lookup,oa={},shelf,upd
   const missing=groups.map((g,i)=>sources.some(s=>g.has(s.paper.doi))?null:i+1).filter(Boolean)
   if(missing.length)warnings.push('方向 '+missing.join('、')+' 暂无直接关联的已核验全文，请保留待核实标记。')
   if(sources.length<limit)warnings.push('本轮核验通过 '+sources.length+' 篇全文，未达到 '+limit+' 篇目标。题录和摘要不能替代全文证据。')
-  return {sources,skipped,warnings:[...new Set(warnings)]}
+  const freshCount=sources.filter(s=>!prior.has(s.paper.doi)).length
+  return {sources,skipped,warnings:[...new Set(warnings)],...(diversified?{freshCount}:{})}
 }

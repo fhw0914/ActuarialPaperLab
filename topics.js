@@ -5,7 +5,10 @@ import {externalRecords,anchorDois} from './frontier.js'
 import {readPages} from './import.js'
 import {example} from './topic-example.js'
 import {rankedExample} from './topic-ranked-example.js'
-import {fullExploration,outdated,asUnverified} from './topic-flow.js'
+import {outdated,asUnverified} from './topic-flow.js'
+import {exploreRounds} from './topic-cycle.js'
+import {trailView,trailMarkdown} from './topic-trail.js'
+import {pensionExample} from './topic-pension-example.js'
 import {readControl,readingProgress,ratingOverview,ratingNotes,ratingMarkdown,itemMarkdown} from './topic-report.js'
 
 const $=s=>document.querySelector(s)
@@ -15,6 +18,7 @@ const button=(key,label,cls='textLink')=>`<button type="button" data-topic="${e(
 const fields=[['question','研究问题'],['delta','可能的创新'],['baseline','对照基准'],['method','推导路线'],['test','如何验证'],['risk','主要难点']]
 const scopeName={title:'题名线索',abstract:'摘要',reading:'已精读 · 摘要记录',excerpt:'原文节选',full:'逐页核验全文'}
 const samples=[
+  ['养老金领取',pensionExample?.exploration.topic||'集体养老金如何稳定给付，并在预期寿命不同的参保人之间公平分担风险？'],
   ['车险定价','车险采用每周更新的驾驶评分时，报案延迟会如何影响无赔款优待和续保定价？'],
   ['再保险','巨灾损失存在尾部相依时，如何设计有预算约束的最优再保险合同？'],
   ['长寿风险','不同收入群体的死亡率改善速度不同时，统一年金定价会带来怎样的交叉补贴？']
@@ -28,10 +32,10 @@ export function toResearch(idea,brief,refs,lookup){
   for(const id of anchorDois([...refs,...cited,...idea.dois].filter(d=>lookup.has(d))))q.append('ref',id)
   return q
 }
-export function comparisonText(r,topic,picked=-1,brief=''){
+export function comparisonText(r,topic,picked=-1,brief='',item=r.ideas[picked]){
   const out=['# 选题比较',topic,r.summary,...(r.warnings||[]),'以下为研究设想。尚未核实理论创新或证明。','检索词 · '+r.terms.join(' / ')]
-  if(picked>=0)out.push('## 已选方向 · '+r.ideas[picked].title,brief)
-  out.push(...ratingMarkdown(r))
+  if(picked>=0&&item)out.push('## 已选方向 · '+item.title,brief)
+  out.push(...ratingMarkdown(r),...trailMarkdown(r))
   r.ideas.forEach((item,i)=>out.push('## '+number(i)+'　'+item.title,...itemMarkdown(r,item),...fields.map(([key,name])=>name+'　'+item[key]),
     '相关文献　'+sourceIDs(r,item).map(number).join('、')))
   out.push('## 文献依据')
@@ -43,7 +47,8 @@ export function topicDesk(ui){
   const {local,lookup,papers,shelf,oa,icon,toast}=ui
   let topic='',excerpt='',query='',refs=[],result=null,picked=-1,edits=[],deep=false,editing=true
   let pending=null,error='',timer,uploading=false
-  let limit=3,shortlist=null
+  let limit=6,batch=0,shortlist=null,past=new Map()
+  const selected=()=>result.ideas[picked]||past.get(picked)?.item
   let lastCard=null
   const abstracts=new Map()
   const cache='apl-topic-metadata'
@@ -59,7 +64,7 @@ export function topicDesk(ui){
   const catalog=()=>[...papers,...refs.map(d=>lookup.get(d)).filter(p=>p?.journal==='EXT')
     .map(p=>abstracts.has(p.doi)?{...p,abstract:abstracts.get(p.doi)}:p)]
   function invalidate(){
-    result=null;picked=-1;edits=[];deep=false;editing=true;error='';shortlist=null
+    result=null;picked=-1;edits=[];deep=false;editing=true;error='';shortlist=null;past.clear()
     $('#topicRestore')?.remove()
   }
   function add(id){
@@ -93,7 +98,7 @@ export function topicDesk(ui){
       <div class="topicSplit">
         <section><label for="topicSeed">想研究什么问题？</label>
           <p>写下想法或想借鉴的模型、证明思路。也可以只选参考论文。</p>
-          <textarea id="topicSeed" maxlength="1500" rows="4" placeholder="例如，车险的无赔款优待会不会让投保人推迟报案？">${e(topic)}</textarea>
+          <textarea id="topicSeed" maxlength="1500" rows="4" placeholder="例如，集体养老金如何稳定给付，又能在预期寿命不同的人群之间公平分担长寿风险？">${e(topic)}</textarea>
           <div class="topicSamples">试试${samples.map(([s],i)=>button('sample:'+i,s,'topicSample')).join('')}</div>
         </section>
         <section><div class="line"><label for="topicLookup">想参考哪些论文？</label><small id="refCount">${refs.length} / 3</small></div>
@@ -108,29 +113,29 @@ export function topicDesk(ui){
           </details>
         </section>
       </div>
-      <div class="topicActions"><div><strong>用 GPT 精读全文，比较候选方向</strong>
-        <small>使用本机 ChatGPT 账号额度。按篇分段调用，可随时停止。排序后等你选题。</small>
+      <div class="topicActions"><div><strong>精读全文，自动调整选题</strong>
+        <small>用本机 ChatGPT 额度逐页精读。未达标就改题再查，证据不足时暂停。不限轮次可能消耗较多额度，可随时停止。</small>
         <details><summary>用量和材料说明</summary><small>GPT 会收到问题、节选、相关题录、摘要和所读论文的各页文本。请只使用获授权的材料。检索会向学术数据库发送检索词和 DOI。可复用本机已核验的精读记录。至少两篇相关全文支持才评分，分数不代表录用概率。</small><small>快速探索免费，按题名匹配预设思路。GPT 初筛最多两次请求，用题录、摘要及已有精读笔记提出问题，不新读全文或评分。</small></details></div>
-        ${readControl(limit,local)}
+        ${readControl(limit,local,undefined,batch)}
       </div>
       <div class="lighterRoutes">只想先看方向？<button class="textLink" type="submit">快速探索 · 免费</button>${button('deep',deepLabel())}</div>
     </form>
-    <div class="topicTrail"><span>01　检索与精读</span>${icon('arrow-right',16)}<span>02　查看评分与证据</span>${icon('arrow-right',16)}<span>03　自己选择方向</span></div>
+    <div class="topicTrail"><span>01　检索与精读</span>${icon('arrow-right',16)}<span>02　改题与反方核查</span>${icon('arrow-right',16)}<span>03　比较后自己选题</span></div>
     ${result?'<button id="topicRestore" class="textLink" data-topic="restore">返回上次比较</button>':''}
     <div class="topicDemo">
       <svg viewBox="0 0 130 68" aria-hidden="true"><g stroke="currentColor" fill="none">
       ${[10,34,58].map(y=>`<path d="M8 34 C61 34 65 ${y} 117 ${y}"/><circle cx="117" cy="${y}" r="3" fill="currentColor"/>`).join('')}
       <circle cx="8" cy="34" r="5" fill="currentColor"/></g></svg>
-      <div><small>实测示例　/　3 篇全文 · 69 页 · 3 个方向</small><h3>车险迟报如何影响无赔款优待？</h3></div>
-      <a href="#ideas/ranking" class="textLink" target="_blank" rel="noopener noreferrer">查看推荐排序 ${icon('arrow-up-right',15)}</a>
-    </div>`
+      <div><small>四刊实测　/　${pensionExample?.exploration.rounds.length} 轮 · ${pensionExample?.fullText.read.length} 篇全文 · 查看不消耗额度</small><h3>集体养老金能否兼顾给付稳定与公平？</h3></div>
+      <a href="#ideas/pension" class="textLink">查看养老金选题 ${icon('arrow-right',15)}</a>
+    </div><div class="legacyTopic"><a class="textLink" href="#ideas/ranking">往期示例 · 车险迟报</a></div>`
   }
   function choice(){
     if(picked<0)return ''
-    const item=result.ideas[picked],brief=edits[picked]
+    const item=selected(),brief=edits[picked]
     const ids=toResearch(item,brief.trim()||item.question.slice(0,600),refs,lookup).getAll('ref')
     return `<section class="topicChoice" id="topicChoice" tabindex="-1">
-      <div class="line"><h2>${number(picked)}　${e(item.title)}</h2>${button('cancel','重新选择')}</div>
+      <div class="line"><h2>${past.get(picked)?.label||number(picked)}　${e(item.title)}</h2>${button('cancel','重新选择')}</div>
       <label for="topicBrief">准备带入研究写作的问题 · 可修改</label>
       <textarea id="topicBrief" rows="4" maxlength="600">${e(brief)}</textarea>
       ${ids.length?`<details><summary>优先对照 ${ids.length} 篇论文 · 可在下一步取消勾选</summary><ol>${ids.map(d=>`<li>${e(lookup.get(d).title)}</li>`).join('')}</ol></details>`:''}
@@ -167,6 +172,7 @@ export function topicDesk(ui){
     checkVersions()
     const {records,summary,terms,ideas,warnings=[]}=result
     const rated=!!result.fullText
+    const resume=!!(local&&!result.stale&&!result.sample&&result.exploration)
     const headline=result.sample?'全文精读实测示例':rated?'全文探索':result===example?'GPT 初筛示例':deep?'GPT 深度探索 · 初筛':'快速探索 · 四刊题名匹配'
     const seed=topic||refs.map(d=>lookup.get(d).title).join(' · ')||'从参考节选出发'
     return `<div class="topicQuery">
@@ -176,8 +182,8 @@ export function topicDesk(ui){
       ${rated?`<details class="topicWarnings"><summary>检索范围与限制 · ${records.length} 篇候选文献</summary><small>${e(terms.slice(0,10).join('　/　'))}</small>${warnings.map(s=>`<p>${e(s)}</p>`).join('')}</details>`:
         `<small>检索词　${e(terms.slice(0,10).join('　/　'))}</small><div class="topicWarnings">${warnings.map(s=>`<p>${e(s)}</p>`).join('')}</div>`}
     </div>
-    ${rated?ratingOverview(result,picked)+choice():''}
-    ${!rated||!result.sample&&ideas.every(x=>!x.evaluation)?`<div class="topicUpgrade"><small>将相关论文各页文本交给 GPT 精读，使用本机 ChatGPT 额度。</small>${readControl(limit,local,rated?'继续精读并评估':'精读全文并排序')}</div>`:''}
+    ${rated?ratingOverview(result,picked)+choice()+trailView(result):''}
+    ${resume||!rated||!result.sample&&(result.stale||ideas.every(x=>!x.evaluation))?`<div class="topicUpgrade"><small>${resume?'从第 '+(result.exploration.rounds.length+1)+' 轮继续。':''}精读和复评使用本机 ChatGPT 额度，可随时停止。</small>${readControl(limit,local,resume?'接着扩检和复评':'开始多轮探索',batch,resume)}</div>`:''}
     <div class="line topicBoardHead"><div><h2>${ideas.length?'比较研究方向':'需要更多线索'}</h2><small>${rated?'点开评分理由查看原文页码。选择方向后仍可修改问题。':deep?'候选方案尚需核对全文、定理与证明。':'预设思路仅供初筛。'}</small></div>
       <div class="actions">${ideas.length?button('expand','展开全部','textLink'):''}${button('export','导出比较表','btn sm')}
       ${deep?'':button('deep',deepLabel(),'btn sm')}</div>
@@ -189,7 +195,7 @@ export function topicDesk(ui){
   }
   function body(){
     const status=pending?`<div class="line topicWait"><p class="flowMessage inProgress" role="status">${e(pending.message)}</p>${button('stop','停止','btn sm')}</div>`:''
-    const head=`<div class="line pageHead"><div><h1>选题探索</h1><p>从论文原文出发，比较理论创新、研究难度与发表潜力。最后由你选题。</p></div>${ui.badge()}</div>`
+    const head=`<div class="line pageHead"><div><h1>选题探索</h1><p>精读四刊，逐轮检验理论创新、研究难度与发表潜力。最后由你选题。</p></div>${ui.badge()}</div>`
     if(pending?.full)return head+readingProgress(pending)
     return head+`${status}${error?`<p class="topicError" role="alert">${e(error)}</p>`:''}
       <div ${pending?'inert':''}>${editing?editor():board()}</div>`
@@ -197,7 +203,7 @@ export function topicDesk(ui){
   function checkVersions(){
     if(!result?.stale&&outdated(result,shelf)){
       result=asUnverified(result)
-      picked=-1;edits=[]
+      picked=-1;edits=[];past.clear()
       return false
     }
     return true
@@ -212,8 +218,29 @@ export function topicDesk(ui){
     $(sel)?.focus({preventScroll:true})
     $(sel)?.scrollIntoView({block:'start'})
   }
+  function historical(rounds,r,i){
+    const item=rounds[r].ideas[i]
+    if(r===rounds.length-1)return i
+    // At most four candidates per round. Keep past edit slots stable when
+    // the current round is replaced by a different number of questions.
+    const key=4*(r+1)+i
+    past.set(key,{item,label:'第 '+(r+1)+' 轮 · '+number(i)})
+    return key
+  }
   function apply(resultSet,mode){
-    result=resultSet;editing=false;picked=-1;edits=[];deep=mode
+    const next=resultSet.exploration?.rounds
+    const old=result?.exploration?.rounds
+    if(old&&next&&old.every((r,i)=>next[i]===r)){
+      if(next.length>old.length)old.at(-1).ideas.forEach((item,i)=>{
+        if(edits[i]===undefined)return
+        const k=historical(next,old.length-1,i)
+        edits[k]=edits[i];delete edits[i]
+        if(picked===i)picked=k
+      })
+    }else{
+      picked=-1;edits=[];past.clear()
+    }
+    result=resultSet;editing=false;deep=mode
     for(const {paper,scope,note} of result.records)if(paper.journal==='EXT'&&scope==='abstract'&&note)abstracts.set(paper.doi,note)
     register(result.records.map(r=>r.paper))
   }
@@ -230,12 +257,19 @@ export function topicDesk(ui){
       })
       if(pending===run)finish()
     }catch(err){
-      if(pending===run)error=err.name==='AbortError'?'本轮已停止。':err.message
+      if(pending===run){
+        error=err.name==='AbortError'?'本轮已停止。':err.message
+        if(run.usage&&result?.fullText&&!result.sample){
+          if(run.comparison===result)result={...result,usage:run.usage()}
+          else error+=' 本次已返回 '+run.calls+' 次请求，共 '+fmt(run.tokens)+' tokens。'
+        }
+      }
     }finally{
       if(pending===run){pending=null;refresh('#topicDesk')}
     }
   }
-  async function compare(useModel,full=false){
+  async function compare(useModel,full=false,resume=false){
+    const prior=resume?result:null
     if(uploading)return toast('正在提取节选，请稍候。')
     if(useModel&&ui.busy())return toast('上个任务尚未结束，请稍后重试。')
     if(!topic.trim()&&!refs.length&&!excerpt.trim())return toast(query.trim()?'请先点选搜索结果中的论文。':'请填写想法、选一篇论文或提供节选。')
@@ -243,8 +277,8 @@ export function topicDesk(ui){
       if(excerpt.trim()&&!topic.trim()&&!refs.length) return ui.pop('在本机使用节选',`<p>节选不会放进网址。打开本机后，请重新粘贴或导入。</p><a class="btn primary" href="${ui.localURL}/#ideas" rel="noopener noreferrer" target="_blank">打开本机选题探索</a>`)
       const params=new URLSearchParams({topic:topic.trim()})
       refs.forEach(d=>params.append('ref',d))
-      if(full)params.set('limit',limit)
-      return ui.pop('在本机选题探索',`<p>启动 ActuarialLab.command 后，带入研究想法和所选论文。${excerpt.trim()?'请在本机重新粘贴节选。':''}在本机点击${full?'精读全文并排序':'GPT 初筛'}才会使用 ChatGPT 额度。</p><a class="btn primary" href="${ui.localURL}/#ideas/${e(encodeURIComponent(params.toString()))}" rel="noopener noreferrer" target="_blank">打开本机选题探索</a>`)
+      if(full){params.set('limit',limit);params.set('batch',batch)}
+      return ui.pop('在本机选题探索',`<p>启动 ActuarialLab.command 后，带入研究想法和所选论文。${excerpt.trim()?'请在本机重新粘贴节选。':''}在本机点击${full?'开始多轮探索':'GPT 初筛'}才会使用 ChatGPT 额度。</p><a class="btn primary" href="${ui.localURL}/#ideas/${e(encodeURIComponent(params.toString()))}" rel="noopener noreferrer" target="_blank">打开本机选题探索</a>`)
     }
     const params={topic:topic.trim(),references:refs.map(d=>lookup.get(d)),papers:catalog(),shelf,oa}
     const ext=params.references.filter(p=>p.journal==='EXT')
@@ -257,20 +291,25 @@ export function topicDesk(ui){
     editing=false
     if(full)return process('正在准备全文探索…',async(ask,signal,check)=>{
       const run=pending
-      const progress=(message,stage)=>{
+      const progress=(message,stage,round)=>{
         if(pending!==run)return
-        Object.assign(run,{message,stage})
+        Object.assign(run,{message,stage,round})
         refresh()
       }
-      const output=await fullExploration({...ui,...params,excerpt:excerpt.trim(),refs:[...refs],limit,
+      const usage=()=>Object.fromEntries(['calls','tokens','unknown'].map(k=>[k,(prior?.usage?.[k]||0)+run[k]]))
+      run.usage=usage;run.comparison=prior
+      const output=await exploreRounds({...ui,...params,excerpt:excerpt.trim(),refs:[...refs],limit,batch,prior,
         initial:shortlist,preview:initial,ask,signal,check,progress,
+        onRound:value=>{
+          if(pending===run){apply({...value,usage:usage()},true);run.comparison=result}
+        },
         checkpoint:value=>{
           if(pending!==run)return
           if(!value.fullText)shortlist=value
           if(!result?.fullText||result.stale)apply(value,true)
         }})
       check()
-      return ()=>apply({...output,usage:{calls:run.calls,tokens:run.tokens,unknown:run.unknown}},true)
+      return ()=>apply({...output,usage:usage()},true)
     },true)
     return process('正在整理研究想法…',async(ask,signal,check)=>{
       const resultSet=await deepenIdeas({...params,initial,excerpt:excerpt.trim(),ask,check,
@@ -302,9 +341,14 @@ export function topicDesk(ui){
     $('#topicPicks').innerHTML=referenceRows()
     $('#topicMatches').innerHTML=matches()
   }
+  function evidenceAt(i,j){
+    const rated=result?.ideas[i]?.evaluation?.evidence||[]
+    if(j<rated.length)return rated[j]
+    return result?.exploration?.rounds.at(-1)?.audit.find(a=>a.index===i)?.evidence[j-rated.length]
+  }
   async function viewEvidence(pos){
     const [i,j]=pos.split(':').map(Number)
-    const anchor=result.ideas[i]?.evaluation?.evidence[j]
+    const anchor=evidenceAt(i,j)
     if(!anchor)return
     const {doi,page,start,end,quote}=anchor
     const p=lookup.get(doi)
@@ -314,13 +358,13 @@ export function topicDesk(ui){
     let original=''
     if(local&&ui.examplePage){
       try{
-        const copy=await ui.examplePage(i,j)
+        const copy=await ui.examplePage(i,j,!!result.exploration)
         if(copy.doi===doi&&copy.page===page&&copy.text.slice(copy.start,copy.end)===copy.quote&&copy.quote.trim()){
           original=`<div class="extracted">${e(copy.text.slice(0,copy.start))}<mark>${e(copy.quote)}</mark>${e(copy.text.slice(copy.end))}</div>`
         }
       }catch{}
     }
-    if(!$('#topicDesk')||result?.ideas[i]?.evaluation?.evidence[j]!==anchor)return
+    if(!$('#topicDesk')||evidenceAt(i,j)!==anchor)return
     ui.pop('核对示例原文',`<h3>${e(p.title)}</h3><p>PDF 第 ${page} 页 · ${e(anchor.reason)}</p>
       <a href="${e(href)}" class="textLink" rel="noopener noreferrer" target="_blank">打开${link?'公开 PDF':'出版信息'} ${icon('arrow-up-right',15)}</a>${original}`,true)
     $('#modal .extracted mark')?.scrollIntoView({block:'center'})
@@ -347,7 +391,8 @@ export function topicDesk(ui){
     }
   })
   document.addEventListener('change',async({target:t})=>{
-    if(t.id==='readTarget'&&[2,3,4,5].includes(+t.value)){limit=+t.value;return}
+    if(t.id==='readTarget'&&[6,8,10,12].includes(+t.value)){limit=+t.value;return}
+    if(t.id==='roundBatch'&&[0,1,3,5].includes(+t.value)){batch=+t.value;return}
     if(local&&t.dataset?.fullDoi&&t.files?.length){
       const doi=t.dataset.fullDoi
       if(uploading||pending||shelf.has(doi)||!lookup.has(doi))return
@@ -393,6 +438,7 @@ export function topicDesk(ui){
         case 'doi':await findDOI();break
         case 'deep':await compare(true);break
         case 'rank':await compare(true,true);break
+        case 'resume':await compare(true,true,true);break
         case 'inspect':{
           const target=$('#topicCard'+index+' .rateReasons')
           if(target)target.open=true
@@ -414,20 +460,26 @@ export function topicDesk(ui){
           jump('#topicSource'+index);break
         case 'return':if(lastCard)jump('#'+lastCard);break
         case 'picked':jump('#topicChoice');break
-        case 'choose':{
-          const item=result.ideas[index]
+        case 'past':case 'choose':{
+          let key=index
+          if(cmd==='past'){
+            const [r,i]=parts.map(Number),rounds=result.exploration.rounds
+            key=historical(rounds,r,i)
+          }
+          const item=result.ideas[key]||past.get(key)?.item
+          if(!item)return
           const lines=['可能的变化　'+item.delta,'方法　'+item.method,'验证　'+item.test]
           if(topic.trim())lines.push('原始想法　'+topic.trim())
-          edits[index]??=lines.reduce((s,x)=>s.length+x.length<600?s+'\n'+x:s,item.question.slice(0,600))
-          picked=index;refresh('#topicChoice');break
+          edits[key]??=lines.reduce((s,x)=>s.length+x.length<600?s+'\n'+x:s,item.question.slice(0,600))
+          picked=key;refresh('#topicChoice');break
         }
         case 'cancel':picked=-1;refresh(result.fullText?'.rateBoard':'.topicBoardHead');break
         case 'continue':{
-          const params=toResearch(result.ideas[picked],edits[picked],refs,lookup)
+          const params=toResearch(selected(),edits[picked],refs,lookup)
           register(params.getAll('ref').map(d=>lookup.get(d)))
           ui.navigate('research',params.toString());break
         }
-        case 'export':ui.download('ActuarialLab-选题比较.md',comparisonText(result,topic,picked,edits[picked]));break
+        case 'export':ui.download('ActuarialLab-选题比较.md',comparisonText(result,topic,picked,edits[picked],selected()));break
         case 'reset':topic=excerpt=query='';refs=[];invalidate();refresh('#topicDesk');break
       }
     }catch(err){toast(err.message)}
@@ -436,15 +488,19 @@ export function topicDesk(ui){
     clearTimeout(timer)
     pending=null
     if(arg){
-      if(arg==='ranking'){
-        topic=samples[0][1];refs=[example.records[0].paper.doi];excerpt=query=''
+      if(arg==='pension'&&pensionExample){
+        topic=samples[0][1];refs=[];excerpt=query=''
+        invalidate();apply(pensionExample,true)
+      }else if(arg==='ranking'){
+        topic=samples[1][1];refs=[example.records[0].paper.doi];excerpt=query=''
         invalidate();apply(rankedExample,true)
       }else if(arg==='example'){
-        topic=samples[0][1];refs=[example.records[0].paper.doi];excerpt=query=''
+        topic=samples[1][1];refs=[example.records[0].paper.doi];excerpt=query=''
         invalidate();apply(example,true);shortlist=example
       }else{
         const fields=/^(?:topic|ref)=/.test(arg)?new URLSearchParams(arg):new URLSearchParams({topic:arg})
-        if([2,3,4,5].includes(Number(fields.get('limit'))))limit=Number(fields.get('limit'))
+        if([6,8,10,12].includes(Number(fields.get('limit'))))limit=Number(fields.get('limit'))
+        if(fields.has('batch')&&[0,1,3,5].includes(Number(fields.get('batch'))))batch=Number(fields.get('batch'))
         if(fields.has('topic')){
           const next=fields.get('topic').slice(0,1500)
           if(next!==topic||fields.has('ref')){topic=next;refs=[];query=excerpt='';invalidate()}

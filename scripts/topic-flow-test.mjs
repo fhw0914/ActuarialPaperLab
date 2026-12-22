@@ -173,7 +173,7 @@ for(const stillEmpty of [false,true]){
 // even well-formed output. A stopped run can still reuse completed papers.
 {
   const t=fixture()
-  await assert.rejects(t.run({limit:1}),/2–5/)
+  await assert.rejects(t.run({limit:1}),/2–12/)
   t.controller.abort()
   await assert.rejects(t.run(),{name:'AbortError'})
   assert.deepEqual(t.calls,[])

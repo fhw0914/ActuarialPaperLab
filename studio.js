@@ -381,7 +381,9 @@ export async function manuscript({mode,topic,journal,papers,text,selected},note=
     })
   })
 }
+const examplePage=(i,j,pension=false)=>post(pension===true?'case14':'case13',{i,j})
 export const studio={
+  examplePage,
   projects:all=>flow.projects(all),
   referee:(fn,meter)=>processTask('模拟审稿',ask=>fn(ask('review')),true,meter),
   panel:fn=>{
@@ -428,7 +430,7 @@ export const studio={
       literature:(terms,dois,signal)=>post('literature',{terms,dois},signal),
       scenarios:signal=>post('scenarios',{},signal),simulate:(plan,signal)=>post('simulate',{plan},signal),
       register:rows=>register(rows,catalog,oa),attach,evidence:showEvidence,
-      examplePage:(i,j)=>post('case13',{i,j}),
+      examplePage,
       badge,info,example,caseReady,case4,case5,case6,case11,stop,update,retrieve,busy:()=>!!active,process:processTask}
     flow=autopilot(shared)
     topics=topicDesk(shared)

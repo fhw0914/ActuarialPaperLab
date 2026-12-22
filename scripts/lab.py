@@ -20,6 +20,7 @@ EXAMPLE = ROOT / '.local' / 'example.json'
 CASE = ROOT / '.local' / 'v3-example.json'
 CASE11 = ROOT / ".local" / "v11-example.json"
 CASE13 = ROOT / ".local" / "v13-evidence.json"
+CASE14 = ROOT / ".local" / "v14-evidence.json"
 CASE6 = ROOT / '.local' / 'v6-example.json'
 EDITION = ROOT / '.local' / 'V6' / 'output'
 EDITION_TYPES = {'article.pdf':'application/pdf','article.tex':'text/plain',
@@ -30,6 +31,7 @@ HOST, PORT = '127.0.0.1', 8773
 ORIGIN = f'http://{HOST}:{PORT}'
 ASSETS = {'index.html', 'assets/mark.svg', 'data/papers.json', 'data/open_access.json',
           'topic-reading.js', 'topic-sources.js', 'topic-flow.js', 'topic-ranking.js',
+          'topic-cycle.js', 'topic-trail.js', 'topic-trail.css', 'topic-innovation.js', 'topic-pension-example.js',
           'topic-report.js', 'topic-report.css', 'topic-ranked-example.js',
           'app.js', 'panel.js', 'referee.js', 'referee.css', 'workspace.js', 'starter.js', 'work.css', 'journal.js', 'longform.js',
           'criteria.js', 'guide.js', 'rounds.js', 'example.js', 'example.css', 'ideas.js', 'ideation.js', 'topics.js', 'topics.css', 'topic-example.js', 'guide.css',
@@ -155,7 +157,7 @@ class Lab(BaseHTTPRequestHandler):
         if path=='/lab/status':
             if not self.same() or self.headers.get('X-Lab-Client')!='studio':
                 return self.send_data(403,{})
-            return self.send_data(200,{'app':'ActuarialLab','version':13,'session':TOKEN,
+            return self.send_data(200,{'app':'ActuarialLab','version':14,'session':TOKEN,
                                        'example':EXAMPLE.is_file(), 'case':CASE.is_file(), 'case4':CASE4.is_file(), 'case5':CASE5.is_file(), 'case6':CASE6.is_file(), 'case11':CASE11.is_file(), 'ready':connected()})
         name='index.html' if path=='/' else path[1:]
         if name not in ASSETS or not (ROOT/name).is_file():
@@ -191,11 +193,13 @@ class Lab(BaseHTTPRequestHandler):
                 return self.send_data(200,(EDITION/name).read_bytes(),EDITION_TYPES[name])
             if self.path=='/lab/case11' and CASE11.is_file():
                 return self.send_data(200,CASE11.read_bytes())
-            if self.path=='/lab/case13' and CASE13.is_file():
+            if self.path in ('/lab/case13','/lab/case14'):
+                evidence=CASE14 if self.path=='/lab/case14' else CASE13
                 i,j=obj.get('i'),obj.get('j')
-                if type(i) is int and type(j) is int and i>=0 and j>=0:
-                    rows=json.loads(CASE13.read_text(encoding='utf-8'))
-                    if i<len(rows) and j<len(rows[i]):
+                if type(i) is int and type(j) is int and i>=0 and j>=0 and evidence.is_file():
+                    rows=json.loads(evidence.read_text(encoding='utf-8'))
+                    if (isinstance(rows,list) and i<len(rows) and isinstance(rows[i],list)
+                            and j<len(rows[i]) and isinstance(rows[i][j],dict)):
                         return self.send_data(200,rows[i][j])
                 return self.send_data(404,{})
             if self.path=='/lab/case6' and CASE6.is_file():

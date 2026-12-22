@@ -37,6 +37,8 @@ assert {papers[d]['journal'] for d in index} == {'ASTIN','IME','NAAJ','SAJ'}
 for source in index.values():
     open_access._validate(source['url'])
 assert not any(path.startswith('.') or path.startswith('scripts/') for path in lab.ASSETS)
+assert {'topic-cycle.js','topic-trail.js','topic-trail.css','topic-innovation.js',
+        'topic-pension-example.js'}.issubset(lab.ASSETS)
 assert all((lab.ROOT/path).is_file() for path in lab.ASSETS)
 print('Local usage accounting, login gate, public link index and static allowlist passed.')
 
@@ -67,19 +69,28 @@ def request(method,path,body=None,**extra):
     return result.status,data
 try:
     with patch('lab.connected',return_value=True):
-        assert json.loads(request('GET','/lab/status')[1])['version']==13
+        assert json.loads(request('GET','/lab/status')[1])['version']==14
         for name in lab.ASSETS:
             assert request('GET','/'+name)[0]==200
-        for path in ['/.local/v13-evidence.json','/.local/v11-example.json','/.local/v6-example.json','/.local/v5-example.json','/.local/v4-example.json','/.local/example.json','/.env','/../scripts/lab.py','/scripts/export_pdf.py']:
+        for path in ['/lab/case14','/lab/case13','/.local/v14-evidence.json','/.local/v13-evidence.json','/.local/v11-example.json','/.local/v6-example.json','/.local/v5-example.json','/.local/v4-example.json','/.local/example.json','/.env','/../scripts/lab.py','/scripts/export_pdf.py']:
             assert request('GET',path)[0]==404
-    for name in ('edition','case13','case11','case6','case5','case4','expand','literature','scenarios','simulate','reproduce'):
+    for name in ('edition','case14','case13','case11','case6','case5','case4','expand','literature','scenarios','simulate','reproduce'):
         assert request('POST','/lab/'+name,{'test':1},**{'X-Lab-Session':'bad'})[0]==403
-    with patch('lab.CASE13') as evidence:
-        evidence.is_file.return_value=True
-        evidence.read_text.return_value='[[{"page":1},{"page":7}]]'
+    with patch('lab.CASE13') as old,patch('lab.CASE14') as pension:
+        old.is_file.return_value=pension.is_file.return_value=True
+        old.read_text.return_value='[[{"page":1},{"page":7}]]'
+        pension.read_text.return_value='[[{"page":2},{"page":9}]]'
+        for name,page in [('case13',7),('case14',9)]:
+            path='/lab/'+name
+            assert json.loads(request('POST',path,{'i':0,'j':1})[1])=={'page':page}
+            for index in [-1,True,False,'0',2,2.5,None]:
+                for key in ('i','j'):
+                    assert request('POST',path,{'i':0,'j':0,key:index})[0]==404
+            for headers in [{'Origin':'https://example.org'},{'Sec-Fetch-Site':'cross-site'},{'X-Lab-Session':''}]:
+                assert request('POST',path,{'i':0,'j':0},**headers)[0]==403
+        pension.is_file.return_value=False
+        assert request('POST','/lab/case14',{'i':0,'j':1})[0]==404
         assert json.loads(request('POST','/lab/case13',{'i':0,'j':1})[1])=={'page':7}
-        for index in [-1,True,'0',1,2.5,None]:
-            assert request('POST','/lab/case13',{'i':index,'j':0})[0]==404
     with patch('lab.CASE6', lab.ROOT/'app.js'),patch('lab.EDITION',lab.ROOT):
         for name in ['app.js','../app.js',None,{'bad':True}]:
             assert request('POST','/lab/edition',{'file':name})[0]==404
@@ -107,4 +118,4 @@ finally:
     server.shutdown()
     server.server_close()
     worker.join()
-print('V13 HTTP session, private storage boundaries and PDF export contract passed.')
+print('V14 HTTP session, private storage boundaries and PDF export contract passed.')

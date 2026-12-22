@@ -168,4 +168,104 @@ for(let i=0;i<available.length;i+=5){
 const x=await findTopicSources({topic:'车险无赔款优待与报案延迟',initial:{terms:[],records:[],ideas:[]},papers:catalogue,oa})
 assert.ok(x.records.some(r=>/bonus.malus/i.test(r.paper.title)))
 assert.ok(x.records.every(r=>r.scope==='title'&&oa[r.paper.doi]))
+
+// Re-screen prior unread candidates against the revised direction. Earlier
+// readings, unrelated user references and rejected records are never added
+// to the current source order simply because a copy is available.
+{
+  const active=available.filter(p=>/pension/i.test(p.title)&&!/inter.?generational/i.test(p.title)).slice(0,6)
+  const prior=active.slice(0,4).map(p=>p.doi)
+  const previous={...initial,terms:['reinsurance'],records:active.map(record)}
+  const submitted=[],asked=[]
+  const run={topic:'养老金代际风险分担与给付平滑',terms:['pension'],initial:previous,papers:catalogue,
+    lookup:new Map(catalogue.map(p=>[p.doi,p])),oa,limit:6,diversified:true,seen:prior,refs:[active[0].doi],
+    onDeferred:()=>assert.fail('diversified retrieval may not be deferred'),
+    expand:async(terms,seeds)=>{submitted.push({terms,seeds});return {papers:[]}},
+    ask:stage=>async prompt=>{
+      assert.equal(stage,'search')
+      const data=JSON.parse(prompt.split('\nINPUT_JSON\n')[1])
+      asked.push(data)
+      return {selected:data.records.filter(r=>/inter.?generational/i.test(r.title)&&/pension/i.test(r.title)).map(r=>r.id)}
+    }}
+  const result=await findTopicSources(run)
+  assert.equal(submitted.length,1)
+  assert.equal(asked.length,1)
+  assert.ok(submitted[0].terms.includes('intergenerational risk sharing'))
+  assert.ok(submitted[0].terms.includes('pension smoothing'))
+  assert.ok(!submitted[0].terms.includes('reinsurance'))
+  assert.equal(submitted[0].seeds[0],active[0].doi)
+  assert.ok(submitted[0].seeds.length<=4)
+  assert.ok(submitted[0].seeds.some(d=>!oa[d]))
+  assert.deepEqual(new Set(asked[0].records.map(r=>r.journal)),new Set(['IME','ASTIN','SAJ','NAAJ']))
+  assert.ok(asked[0].records.every(r=>!active.slice(0,4).some(p=>p.title===r.title)))
+  assert.deepEqual(result.records.slice(0,active.length),previous.records)
+  assert.ok(result.sourceOrder.length>=2)
+  assert.ok(result.sourceOrder.every(d=>!prior.includes(d)&&/inter.?generational/i.test(run.lookup.get(d).title)))
+  assert.ok(result.sourceOrder.every(d=>ids(result).includes(d)))
+  assert.ok(result.sourceOrder.length<run.limit)
+  const next=await findTopicSources({...run,initial:result,seen:[...prior,...result.sourceOrder],limit:12})
+  assert.equal(submitted.length,2)
+  assert.equal(asked.length,2)
+  assert.equal(next.sourceOrder.length,0)
+  assert.equal(asked[1].records.some(r=>/inter.?generational/i.test(r.title)&&/pension/i.test(r.title)),false)
+}
+{
+  const calls=[]
+  const run=setup({diversified:true,seen:[a.doi],limit:2,refs:[a.doi],
+    expand:async()=>({papers:[fresh,hidden]}),ask:stage=>async prompt=>{
+      const data=JSON.parse(prompt.split('\nINPUT_JSON\n')[1])
+      calls.push(stage)
+      return {selected:data.records.filter(r=>r.title===fresh.title).map(r=>r.id)}
+    }})
+  Object.assign(run.oa,{[a.doi]:link(0),[old.doi]:link(1)})
+  const result=await findTopicSources(run)
+  assert.deepEqual(calls,['search'])
+  assert.deepEqual(result.sourceOrder,[fresh.doi])
+  assert.deepEqual(run.registered.map(p=>p.doi),[fresh.doi])
+  assert.ok(run.oa[fresh.doi]?.url)
+  const declined=await findTopicSources({...run,initial:result,ask:()=>async()=>({selected:[]})})
+  assert.deepEqual(declined.sourceOrder,[])
+  assert.ok(declined.warnings.some(w=>w.includes('不足')))
+  const unscreened=await findTopicSources({...run,initial:result,ask:()=>async()=>({selected:[999]})})
+  assert.deepEqual(unscreened.sourceOrder,[])
+  assert.ok(unscreened.warnings.some(w=>w.includes('复核未完成')))
+  await assert.rejects(findTopicSources({...run,ask:()=>async()=>{throw Error('额度不足')}}),/额度/)
+}
+// Narrow pension terms omit pooled annuity titles. Validate explicit
+// reference retention with public catalogue titles and synthetic pages.
+{
+  const byTitle=re=>available.find(p=>re.test(p.title))
+  const refs=[byTitle(/wealth heterogeneity in a closed pooled annuity/i),
+    byTitle(/risk measures for defined contribution.*decumulation/i),byTitle(/income stability.*pooled annuity fund/i)]
+  const others=[byTitle(/equitable retirement income tontines/i),byTitle(/egalitarian pooling/i)]
+  const chosen=refs.map(p=>p.doi)
+  const lookup=new Map(catalogue.map(p=>[p.doi,p]))
+  const before={records:[record(refs[1])],ideas:[],terms:['longevity risk pooling','pension']}
+  const run={initial:before,topic:'集体养老金领取规则',refs:chosen,lookup,oa,papers:catalogue,limit:6,diversified:true}
+  const screened=await findTopicSources({...run,ask:()=>async prompt=>{
+    const {records,terms}=JSON.parse(prompt.split('\nINPUT_JSON\n')[1])
+    assert.ok(terms.includes('pooled annuity'))
+    assert.ok(refs.every(p=>records.some(r=>r.title===p.title)))
+    return {selected:[]}
+  }})
+  assert.deepEqual(screened.sourceOrder,[])
+  assert.ok(!screened.warnings.some(w=>w.includes('复核未完成')))
+  const shelf=new Map(refs.map(p=>{
+    const quote='Private test evidence '+p.doi
+    return [p.doi,{doi:p.doi,pages:[quote],reading:{doi:p.doi,key:'local-'+p.doi,pageCount:1,
+      evidence:[{page:1,quote,start:0,end:quote.length}]}}]
+  }))
+  const ready=await findTopicSources({...run,shelf,ask:()=>async prompt=>{
+    assert.ok(!prompt.includes('Private test evidence'))
+    const {records}=JSON.parse(prompt.split('\nINPUT_JSON\n')[1])
+    assert.equal(records.filter(r=>refs.some(p=>p.title===r.title)).length,0)
+    const selected=others.map(p=>records.find(r=>r.title===p.title).id)
+    return {selected}
+  }})
+  assert.deepEqual(ready.sourceOrder,[...chosen,others[1].doi,others[0].doi])
+  assert.ok(chosen.every(d=>ids(ready).includes(d)))
+  assert.equal(new Set(ids(ready)).size,ready.records.length)
+  const next=await findTopicSources({...run,shelf,seen:chosen,ask:()=>async()=>({selected:[]})})
+  assert.deepEqual(next.sourceOrder,[])
+}
 console.log('Topic source screening passed with '+available.length+' indexed OA candidates.')

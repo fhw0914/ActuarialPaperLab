@@ -18,7 +18,7 @@ export function asUnverified(report){
 export async function fullExploration(input,engine={}) {
   const {topic='',excerpt='',refs=[],limit=3,initial,preview,ask,signal,check=()=>{},progress=()=>{},
     checkpoint=()=>{},shelf,register,literature}=input
-  if(![2,3,4,5].includes(limit))throw new Error('请选择精读 2–5 篇全文。')
+  if(!Number.isInteger(limit)||limit<2||limit>12)throw new Error('请选择精读 2–12 篇全文。')
   const step=(stage,message)=>{check();progress(message,stage)}
   const propose=engine.propose||deepenIdeas
   const expand=engine.expand||findTopicSources

@@ -213,7 +213,9 @@ async function readBatch(meta,batch,pages,ask,retries) {
   let pending=batch
   const retained=[]
   for(let attempt=0;;attempt++){
-    const instructions=attempt?readingTask.replace('8–18 words, at most 160','5–10 words, at most 90'):readingTask
+    const instructions=attempt?readingTask.replace('8–18 words, at most 160','5–10 words, at most 90')+
+      '\nThe prior extraction failed exact matching. Give one short, clearly legible quote per fragment. '+
+      'Choose an intact phrase inside a sentence. Avoid split words and equations. Never fix spaces or OCR.':readingTask
     // Transport and cancellation errors are never turned into validation retries.
     const raw=await request(ask,instructions,{paper:meta,pages:pending})
     try{
