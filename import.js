@@ -42,7 +42,8 @@ async function readPdf(data) {
       standardFontDataUrl: PDF_BASE + 'standard_fonts/'
     })
     const doc = await task.promise
-    let text = ''
+    const pages = []
+    let length = 0
     for (let n = 1; n <= doc.numPages; n++) {
       const page = await doc.getPage(n)
       const reader = page.streamTextContent().getReader()
@@ -54,18 +55,18 @@ async function readPdf(data) {
           for (const item of value.items) {
             if (typeof item.str === 'string') pageText += item.str + (item.hasEOL ? '\n' : '')
           }
-          checkLength(pageText)
+          if (length + pageText.length > MAX_CHARS) throw new ImportError('正文超过 30 万字符，请拆分文档。')
         }
       } finally {
         reader.releaseLock()
         page.cleanup()
       }
       const body = pageText.trim()
-      if (body) text += (text ? '\n\n' : '') + body
-      checkLength(text)
+      pages.push(body)
+      length += body.length
     }
-    if (!text) throw new ImportError('未提取到文字。若为扫描件，请先用 OCR 识别文字。')
-    return text
+    if (!length) throw new ImportError('未提取到文字。若为扫描件，请先用 OCR 识别文字。')
+    return pages
   } catch (error) {
     if (error instanceof ImportError) throw error
     if (error.name === 'PasswordException') throw new ImportError('PDF 已加密，请先解除密码保护。')
@@ -78,7 +79,7 @@ async function readPdf(data) {
   }
 }
 
-export async function readFile(file) {
+export async function readPages(file) {
   if (!file || !/\.(pdf|tex|md|txt)$/i.test(file.name)) {
     throw new ImportError('请选择 PDF、TeX、Markdown（.md）或 TXT 文件。')
   }
@@ -90,5 +91,9 @@ export async function readFile(file) {
   } catch {
     throw new ImportError('无法打开本地文件，请重新选择。')
   }
-  return /\.pdf$/i.test(file.name) ? readPdf(bytes) : decodeText(bytes)
+  return /\.pdf$/i.test(file.name) ? readPdf(bytes) : decodeText(bytes).split(/\f/)
+}
+
+export async function readFile(file) {
+  return (await readPages(file)).filter(Boolean).join('\n\n')
 }

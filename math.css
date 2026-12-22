@@ -1,0 +1,30 @@
+.math-inline, .math-block {
+  overflow-wrap: normal;
+  white-space: normal;
+  text-indent: 0;
+  letter-spacing: normal;
+}
+.math-inline .katex, .math-block .katex { font-size: 1.08em }
+.math-inline .katex { white-space: normal }
+.math-block {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  padding: .45em 0;
+  break-inside: avoid;
+}
+.math-block .katex-display {
+  margin: 0;
+  width: max-content;
+  min-width: 100%;
+}
+.math-block .katex-display > .katex > .katex-html:not(:has(> .katex-tag)) {
+  display: inline-block;
+  white-space: nowrap;
+}
+@media print {
+  .math-block {
+    overflow: visible;
+    font-size: min(1em, var(--math-print-limit, 1em));
+  }
+}
