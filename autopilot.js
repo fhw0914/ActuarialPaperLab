@@ -156,6 +156,7 @@ export function autopilot(ui){
       if(gap)job.sections.longform.evidenceGap=gap
       if(job.docId)job.doc=ui.getDoc(job.docId)
       if(draft)continueToDraft(job)
+      if($('#authorNotes')&&!job.sections?.longform)job.authorNotes=$('#authorNotes').value.trim()
       if($('#literatureFile')?.files?.length){
         const file=$('#literatureFile').files[0]
         if(file.size>600000)throw new Error('请上传小于 600 KB 的文献 JSON 文件。')
@@ -326,7 +327,7 @@ export function autopilot(ui){
       rows.map(r=>'<tr>'+columns.map(key=>'<td>'+number(r[key])+'</td>').join('')+'</tr>').join('')+
       '</tbody></table></div><small>¹ 指 K 趋于无穷时，留存风险差乘以 K² 的极限。上方模拟图使用有限 K。未舍入的结果见复现包。</small>'
   }
-  function studyRound({innovation,assessment:a,firstAssessment:first,read=[],terms=[],nearby=[],searchLog,experiment,numericalNote,followup,critique,skipped=[]}){
+  function studyRound({authorNotes,innovation,assessment:a,firstAssessment:first,read=[],terms=[],nearby=[],searchLog,experiment,numericalNote,followup,critique,skipped=[]}){
     const cite=s=>e(s).replace(/\[S(\d+), p\. (\d+)(?:, ¶\d+)?\]/g,(label,id,page)=>{
       const source=read[+id-1]
       if(!source||!shelf.has(source.doi)||source.key!==shelf.get(source.doi).reading?.key)return label
@@ -341,6 +342,7 @@ export function autopilot(ui){
       ${searchLog?ranking(searchLog,read):''}
       ${numericalNote?`<p class="tip">${e(numericalNote)}</p>`:''}
       ${experiment?`<details class="mcResult"><summary>数值模拟 · ${experiment.rows.length} 个参数点 × ${fmt(experiment.draws)} 次 · 种子 ${e(experiment.seed)}</summary>${previewBlock(simulationBlock(experiment))}${contractTable(experiment)}</details>`:''}
+      ${authorNotes?`<details><summary>写作时使用的作者推导与算例</summary><p class="notesText">${e(authorNotes)}</p></details>`:''}
       ${a?`<div class="studyVerdict"><small>定理对照 · ${innovation?e(innovation.label):judgement}</small><h3>${e(a.title)}</h3></div>`:''}
       ${critiqueBlock(critique,cite,read)}
       ${a?.rows?.length?contrasts(a.rows,read):''}
@@ -368,6 +370,7 @@ export function autopilot(ui){
   }
   function examplesNav(){
     const cases=[
+      [ui.case11,'case11','V11 长寿互助池 · 长稿与逐轮会审'],
       [ui.case6,'case6','V6 四刊会审与定稿'],
       [ui.case5,'case5','V5 查新与反方核验'],
       [ui.case4,'case4','V4 证明对照与模拟'],
@@ -430,6 +433,11 @@ export function autopilot(ui){
       ${records.length?`<details><summary>${records.length} 篇候选文献 · ${cited?'查看引用情况和证据范围':'查看证据范围'}</summary>
         ${records.map(entry).join('')}</details>`:''}
       ${(j.literatureWarnings||[]).map(w=>`<small>${e(w)}</small>`).join('')}
+      ${!running&&['assessed','paused'].includes(j.status)&&j.innovation?.canDraft&&!j.docId&&!j.sections?.longform?`<details>
+        <summary>作者推导与算例 · 可选</summary>
+        <p>写下关键证明、边界或可手算的对照例。模型会逐节复核，不能用来替代论文依据或声称运行了实验。最多 4,000 字符，开始写作后将随各节发送给模型并保存在本机。</p>
+        <textarea id="authorNotes" aria-label="作者推导与算例" maxlength="4000" rows="6" placeholder="例如，限定条件、等号如何取得，以及应尝试的反例。">${e(j.authorNotes||'')}</textarea>
+      </details>`:j.authorNotes?`<details><summary>查看本轮作者推导与算例</summary><p class="notesText">${e(j.authorNotes)}</p></details>`:''}
       ${!running&&['assessed','paused'].includes(j.status)&&!j.docId&&(!j.sections?.longform||gap)?`<details ${gap?'open':''}>
         <summary>${gap?'补充缺失的研究依据':'补充文献 · 可选'}</summary>
         ${gap?.reason&&!j.message?.includes(gap.reason)?'<p>待核对的内容　'+e(gap.reason)+'</p>':''}

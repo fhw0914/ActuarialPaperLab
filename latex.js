@@ -76,7 +76,7 @@ sin cos tan cot sec csc sinh cosh tanh arcsin arccos arctan log ln exp lim limsu
 min max det gcd arg Pr dim ker mod bmod pmod operatorname mathop mathrm mathcal mathbb mathsf
 mathbf mathit mathfrak boldsymbol text textrm textbf textit textnormal rm bf it
 overline underline hat widehat bar tilde widetilde vec dot ddot ddots dots cdots ldots vdots
-underbrace overbrace overset underset stackrel displaystyle textstyle scriptstyle scriptscriptstyle
+underbrace overbrace overset underset stackrel substack displaystyle textstyle scriptstyle scriptscriptstyle
 quad qquad enspace thinspace left right middle big Big bigg Bigg bigl Bigl biggl Biggl bigr Bigr biggr Biggr
 lbrace rbrace lvert rvert vert lVert rVert Vert langle rangle lceil rceil lfloor rfloor
 le leq leqslant ge geq geqslant neq ne sim simeq approx equiv asymp propto ll gg prec succ preceq succeq
@@ -90,14 +90,18 @@ top square Box blacksquare triangle colon dagger star ell hbar Re Im aleph nonum
 const environments = new Set('aligned gathered cases array matrix pmatrix bmatrix Bmatrix vmatrix Vmatrix smallmatrix'.split(' '))
 
 function math(source, display = false) {
+  // A line ending after TeX's backslash-space becomes a control space
+  // after the Markdown lines have been trimmed.
+  source=source.replace(/\n/g,' ')
   const literal = () => '\\texttt{' + text(source.replace(/\s+/g, ' ')) + '}'
   if (!source.trim() || source.length > 18000 || /\^\^|[$]/.test(source)) return literal()
   // TeX array preambles can normally inject extra material. Only permit
   // ordinary alignment columns and vertical rules in a bounded preamble.
   if (/\\begin\{array\}(?!\s*\{[lcr|]{1,24}\})/.test(source)) return literal()
   const stack = []
-  let result = ''
+  let result = '', substack = false
   for (const [s, kind, env] of source.matchAll(/\\(begin|end)\{([A-Za-z]+)\}|\\(?:[a-zA-Z]+|[\s\S])|[\s\S]/gu)) {
+    if (substack && s !== '{' && !/^\s$/.test(s)) return literal()
     if (kind) {
       if (!environments.has(env)) return literal()
       if (kind === 'begin') stack.push(env)
@@ -106,15 +110,18 @@ function math(source, display = false) {
       if (!commands.has(s.slice(1)) && !/^\\[\\{}&%#_|!,;: ]$/.test(s)
           && !(s==='\\hline'&&stack.at(-1)==='array')) return literal()
       if (s === '\\\\' && !stack.some(x => x !== '{')) return literal()
-    } else if (s === '{') stack.push(s)
-    else if (s === '}' && stack.pop() !== '{') return literal()
+      if (s === '\\substack') substack = true
+    } else if (s === '{') {
+      stack.push(substack ? '{substack' : '{')
+      substack = false
+    } else if (s === '}' && !['{','{substack'].includes(stack.pop())) return literal()
     if (stack.length > 64) return literal()
     if (symbols[s]) result += '{\\' + symbols[s] + '}'
     else if (numeric[s]) result += numeric[s]
-    else if (s === '#' || s === '%' || (s === '&' && !stack.some(x => x !== '{'))) result += '\\' + s
+    else if (s === '#' || s === '%' || (s === '&' && !stack.some(x => !x.startsWith('{')))) result += '\\' + s
     else result += s === '\n' ? ' ' : s
   }
-  if (stack.length || /[\^_]\s*$|\^\^/.test(result)) return literal()
+  if (stack.length || substack || /[\^_]\s*$|\^\^/.test(result)) return literal()
   return display ? '\\[\n' + result.trim() + '\n\\]' : '\\(' + result.trim() + '\\)'
 }
 
@@ -211,9 +218,14 @@ export function toLatex(body) {
   const lines = raw.trim().split('\n').map(s => s.trim()
     .replace(/(\[S\d+,\s*p\.\s*\d+,\s*¶\s*\d+\])(?:\s*\1)+/g,'$1'))
   const refs = new Set([...raw.matchAll(/^\s*\[(S\d+)\]\s+/gm)].map(m => m[1]))
-  const output = [preamble,'\\begin{document}']
+  // Leave more space for displays and references in an eight-section
+  // journal manuscript while retaining the 11 pt face.
+  const longArticle=raw.length>=65000&&/^## Abstract\b/im.test(raw)&&
+    /^## 8[. ]/m.test(raw)&&/^## References\b/im.test(raw)
+  const layout=longArticle?preamble.replaceAll('26mm','23mm').replace('{1.02}','{1.00}'):preamble
+  const output = [layout,'\\begin{document}']
   let scope = '', references = false, title = false
-  let simulation = false, pendingPicture = ''
+  let simulation = false, pendingPicture = '', autoSection = false, autoSubsection = false
   function close() {
     if (scope) output.push('\\end{' + scope + '}')
     scope = ''
@@ -242,6 +254,7 @@ export function toLatex(body) {
       close()
       const label = heading[2], level = heading[1].length
       const clean = label.replace(/^\d+(?:\.\d+)*[.)]?\s+/,'')
+      if(level<=2)autoSection=autoSubsection=false
       references = /^(references|bibliography)$/i.test(clean)
       if (level === 1 && !title) {
         output.push('\\papertitle{' + inline(label,refs) + '}')
@@ -251,7 +264,12 @@ export function toLatex(body) {
         scope = 'summary'
       } else {
         const cmd = level <= 2 ? 'section' : level === 3 ? 'subsection' : 'subsubsection'
+        // A starred or manually numbered parent does not advance the TeX
+        // section counter. Numbering its children would produce e.g. 0.1.
         const star = simulation || references || label !== clean || /^(?:acknowledg|appendix\b)/i.test(clean)
+          || (level===3&&!autoSection) || (level>3&&!autoSubsection)
+        if(level<=2)autoSection=!star
+        if(level===3)autoSubsection=!star
         output.push('\\' + cmd + (star ? '*' : '') + '{' + inline(label,refs) + '}')
       }
       continue

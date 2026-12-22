@@ -3,7 +3,8 @@ import {openWorkspace,innovationReport,downloadName} from './workspace.js'
 import {refereeDesk} from './referee.js'
 import {previewBlock,experimentPattern,simulationBlock,chartSVG} from './numerical.js'
 import {toLatex} from './latex.js'
-import {reviewRound,panelSummary,lenses,verdicts,pendingRound,panelMarkdown} from './panel.js'
+import {roundDisplay} from './rounds.js'
+import {reviewRound,MAX_FOCUS,responseChecklist,panelSummary,lenses,verdicts,pendingRound,panelMarkdown} from './panel.js'
 import {studio} from './studio.js'
 import {typeset} from './typeset.js'
 import icons from './icons.js'
@@ -45,7 +46,7 @@ function shell(){
     <nav id="nav">${['home','research','review','example','library'].map(k=>`<a href="#${k}" ${current===k?'aria-current="page"':''}>${labels[k]}</a>`).join('')}</nav>
     <div class="tools">${btn('settings',icon('settings',20),'round','模型设置')}<span class="divider"></span>
     <a class="mydocs ${page==='docs'?'on':''}" href="#docs">${icon('folder-closed',18)} 我的工作</a>${btn('menu',icon('menu',23),'round mobileMenu','导航菜单')}</div></div>`
-  $('#footer').innerHTML=`<div class="wrap line foot"><span>ActuarialLab <small>v10.0</small></span><div>${btn('about','数据与使用说明','plain')}${link('https://github.com/fhw0914/ActuarialPaperLab','GitHub')}</div></div>`
+  $('#footer').innerHTML=`<div class="wrap line foot"><span>ActuarialLab <small>v11.0</small></span><div>${btn('about','数据与使用说明','plain')}${link('https://github.com/fhw0914/ActuarialPaperLab','GitHub')}</div></div>`
   document.title=labels[page]+' · ActuarialLab 精算论文工作台'
 }
 function card(k,i){
@@ -449,6 +450,17 @@ function setSource(v){
 }
 document.addEventListener('input',e=>{
   const {id,value}=e.target
+  if(e.target.dataset.answer&&current){
+    const [round,seat,item]=e.target.dataset.answer.split('-').map(Number)
+    const report=current.panel?.[round]?.reviews[seat]
+    const target=item===undefined?report:report?.issues[item]
+    if(target){
+      if(item===undefined)target.suggestionReply=value
+      else target.response=value
+      const saved=updateDoc(current)
+      e.target.nextElementSibling.textContent=saved?'已保存在本机':'未保存，请先导出记录'
+    }
+  }
   if(e.target.dataset.note){
     const [i,n]=e.target.dataset.note.split('-'),doi=docRefs(current)[i].doi
     current.notes[doi]??=[]
@@ -542,22 +554,35 @@ function showPanel(d,idx=d.panel?.length-1){
   const currentRound=pendingRound(d)
   const n=currentRound?.reviews.length||0
   const links=(d.dossier||[]).map(s=>`<details><summary>${esc(s.name)}</summary><p>${esc(s.where)}</p><p>${esc(s.check)}</p>${/^https:\/\//.test(s.url)?link(s.url,'查看来源'):''}</details>`).join('')
-  const entry=j=>`<article class="seat">
+  const entry=(j,seat)=>`<article class="seat" data-seat-index="${seat}">
     <div class="line">${journalTag(j.journal)}<strong>${verdicts[j.decision]}</strong></div>
     <small>${lenses[j.journal]}</small><p>${esc(j.summary)}</p>
-    ${j.issues.map(i=>`<details open><summary>${verdicts[i.severity]} · ${esc(i.section)}</summary>
+    ${j.strengths?.length?`<details><summary>具体优点</summary>${j.strengths.map(s=>`<p>${esc(s)}</p>`).join('')}</details>`:''}
+    ${j.rationale?`<details><summary>决定依据与核验范围</summary><p>${esc(j.rationale)}</p><p>${esc(j.limitations)}</p></details>`:''}
+    ${j.suggestions?.length?`<details><summary>后续建议 · ${j.suggestions.length} 项${j.suggestionReply?' · 已记录':''}</summary>
+      <ol>${j.suggestions.map(s=>`<li>${esc(s)}</li>`).join('')}</ol>
+      <label class="replyField">对后续建议的回复<textarea rows="3" maxlength="3000" data-answer="${idx}-${seat}" placeholder="记录采纳的建议、修改位置和暂缓事项">${esc(j.suggestionReply||'')}</textarea><small aria-live="polite"></small></label></details>`:''}
+    ${j.issues.map((i,issue)=>`<details ${issue===0?'open':''}><summary>${verdicts[i.severity]} · ${esc(i.section)}${i.response?' · 已记录':''}</summary>
       <blockquote>${esc(i.quote)}</blockquote><small>${i.verified?'原稿定位已核':'原文位置待核'}</small>
-      <p>${esc(i.problem)}</p><p>${esc(i.fix)}</p>${i.response?`<p class="tip">${esc(i.response)}</p>`:''}</details>`).join('')}</article>`
+      <p>${esc(i.problem)}</p><p>${esc(i.fix)}</p><label class="replyField">作者处理记录<textarea rows="2" maxlength="3000" data-answer="${idx}-${seat}-${issue}" placeholder="修改位置、核查结果或保留原文的理由">${esc(i.response||'')}</textarea><small aria-live="polite"></small></label></details>`).join('')}</article>`
   pop('四刊模拟会审',`<div class="referees"><p>新会审的四个独立会话都会先核对六个维度，再按各刊视角追问。同一模型服务模拟，结论仅供作者判断。</p>
     ${rounds.length?`<div class="actions">${rounds.map((x,k)=>btn('panel:'+k,'第 '+(k+1)+' 轮 · '+x.reviews.length+'/4','btn sm'+(k===idx?' primary':''))).join('')}</div>`:''}
     ${r?`<div class="line sectionBlock"><h3>V${r.version+1} · ${same?'当前稿件':'历史稿件'}</h3>${btn('compare:'+r.version,'核对送审原稿','textLink')}</div>
+    ${roundDisplay(d,idx)}
+    ${r.focus?`<p>本轮审稿重点　${esc(r.focus)}</p>`:''}
     ${matrix(panelSummary(r,d.versions[r.version].body).dimensions)}
-    <div class="seats">${r.reviews.map(entry).join('')}</div>
+    <div class="actions">${btn('panelReply:'+idx,'下载本轮逐条回复','btn sm')}${btn('panelText:'+idx,'下载本轮送审稿','btn sm')}</div>
+    ${r.reviews.length?`<div class="seatSwitch" role="group" aria-label="选择会审意见">
+      <button type="button" data-do="seatView:all" aria-pressed="true">全部意见</button>
+      ${r.reviews.map((j,i)=>`<button type="button" data-do="seatView:${i}" aria-pressed="false">${esc(j.journal)} · ${j.issues.length}</button>`).join('')}
+    </div>`:''}
+    <div class="seats meetingSeats">${r.reviews.map(entry).join('')}</div>
     ${r.response?`<p class="tip">${esc(r.response)}</p>`:''}
     ${same&&rows.length?btn('panelIssues:'+idx,'将已定位意见带入评阅栏','btn sm'):''}`:
     `${rubricList()}<div class="seats">${Object.keys(lenses).map(k=>`<div class="seat">${journalTag(k)} ${lenses[k]}</div>`).join('')}</div>`}
     ${studio.local&&d.edition?editionFiles():''}
     ${links?`<details class="sectionBlock"><summary>近邻全文与核查边界 · ${d.dossier.length} 项</summary>${links}</details>`:''}
+    ${useGPT()&&!currentRound?`<label class="replyField">下一轮特别关注 · 选填<textarea id="panelFocus" rows="2" maxlength="${MAX_FOCUS}" placeholder="例如，复核第 4 节的等号条件和第 6 节的计算。四席均会看到这项要求。"></textarea></label>`:''}
     <p class="muted">${useGPT()?`开始后将发送当前正文与关联的证据给 OpenAI，使用本机 ChatGPT 账号额度。还需 ${4-n} 次请求，每份意见单独保存。`:'需要在本机工作台启用 ChatGPT 后运行。'}</p>
     <div class="actions">${useGPT()?btn('panelRun',n?'继续未完成的会审':'用当前稿开始新一轮','btn primary'):btn('usagePanel','连接本机工作台')}
     ${rounds.length?btn('panelDownload','导出全部意见与核查记录'):''}</div></div>`,true)
@@ -574,13 +599,13 @@ async function startPanel(d){
   if(!r){
     record(d,'四刊会审原稿')
     d.panel??=[]
-    r={rubricVersion:1,version:d.versions.length-1,reviews:[],sha:await digest(d.body),evidenceHash}
+    r={rubricVersion:1,focus:$('#panelFocus')?.value.trim()||'',version:d.versions.length-1,reviews:[],sha:await digest(d.body),evidenceHash}
     d.panel.push(r)
   }
   const save=()=>{if(!updateDoc(d))throw new Error('保存空间不足，请导出会审记录。')}
   save()
   try{
-    await studio.panel((ask,notify)=>reviewRound(d,r,evidence,ask,save,(name,i)=>notify(`第 ${i+1} / 4 席 · ${name} · ${lenses[name]}`)))
+    await studio.panel((ask,notify,usage)=>reviewRound(d,r,evidence,ask,save,(name,i)=>notify(`第 ${i+1} / 4 席 · ${name} · ${lenses[name]}`),{recordAttempts:true,usage}))
   }finally{if(current===d&&page==='edit')render()}
   if(current===d&&page==='edit')showPanel(d)
 }
@@ -690,14 +715,20 @@ async function handle(action,v){
     case 'empty':case 'start':await begin(action==='empty');break
     case 'editing':case 'preview':togglePreview(action==='preview');break
     case 'panel':showPanel(d,!v?undefined:+v);break
+    case 'seatView':
+      for(const seat of $$('.meetingSeats [data-seat-index]'))seat.hidden=v!=='all'&&seat.dataset.seatIndex!==v
+      for(const tab of $$('.seatSwitch button'))tab.setAttribute('aria-pressed',String(tab.dataset.do==='seatView:'+v))
+      break
     case 'usagePanel':studio.info();break
     case 'panelRun':await startPanel(d);break
+    case 'panelReply':download(d.title+'-第'+(+v+1)+'轮逐条回复.md',responseChecklist(d,+v));break
+    case 'panelText':download(d.title+'-第'+(+v+1)+'轮送审稿.md',d.versions[d.panel[+v].version].body);break
     case 'panelDownload':download(d.title+'-四刊模拟会审.md',panelMarkdown(d));break
     case 'panelIssues':{
       const r=d.panel[+v]
       if(d.versions[r.version].body!==d.body)return toast('送审版本已变化，请重新会审。')
-      const rows=r.reviews.flatMap(j=>j.issues.filter(i=>i.verified).map(i=>({
-        title:j.journal+' · '+i.section+' · '+verdicts[i.severity],detail:i.problem+'\n'+i.fix,quote:i.quote,found:true
+      const rows=panelSummary(r,d.body).seats.flatMap(({report:j})=>(j?.issues||[]).filter(i=>i.verified).map(i=>({
+        title:j.journal+' · '+i.section+' · '+verdicts[i.severity],detail:i.problem+'\n'+i.fix,quote:i.quote,found:true,start:i.start
       })))
       if(!rows.length)return toast('没有匹配到正文的意见，请在会审记录中核实。')
       d.report=rows;d.reportMode='四刊模拟会审';d.inspected=r.version;d.round=+v+1;d.selected=[]

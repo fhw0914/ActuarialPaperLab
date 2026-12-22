@@ -2,6 +2,15 @@
 
 [网站首页](https://fhw0914.github.io/ActuarialPaperLab/) · [研究写作](https://fhw0914.github.io/ActuarialPaperLab/#research) · [模拟审稿](https://fhw0914.github.io/ActuarialPaperLab/#review) · [四刊文库](https://fhw0914.github.io/ActuarialPaperLab/#library)
 
+## V11.0 长稿复核与多轮模拟会审
+
+[本机研究写作](http://127.0.0.1:8773/#research) · [公开版模拟审稿入口](https://fhw0914.github.io/ActuarialPaperLab/#review)
+
+1. 完成理论评估后，可在写作前附上已核过的推导、边界条件或程序结果。该说明会随任务发给模型，作者仍需核实每个数字及其适用条件。公式密集的章节可在总篇幅要求内少写少量文字。导出器支持多行求和或取极值条件。
+2. 对照定理和证明时，如已有至少两篇来源核对成功，单处摘录失配可先在本机核对断行和空白。必要时仅就该组原文再请求一次页码和引文校正。无法定位时仍会暂停。元数据服务受限时，仅用题名和 DOI 均一致的记录补齐缺项。
+3. 编辑器的“四刊会审”可以为当轮设定统一重点。每个席位独立收到同版正文、关联证据和相同的六项标准。可切换席位、逐条记录答复，并对没有列出正式问题的席位回复后续建议。可下载当轮送审稿与回复。跨轮表列出模拟决定、意见数量、来源变动和已返回的 token 用量，展开可看判断发生变化的理由。送审后正文有变动时会明确提示。
+4. 公开站点不读取个人文稿。拥有本机案例文件时，可在“研究写作”历史案例中查看该文的送审版本和模拟意见。更新代码后请重新启动 `ActuarialLab.command`。研究过程、私人 PDF、实验原始数据和登录凭证均不应加入版本库。
+
 ## V10.0 从写作到评阅，共用一套精算问题
 
 [对读英文初稿和修订稿](https://fhw0914.github.io/ActuarialPaperLab/#example) · [八节写作指引](https://fhw0914.github.io/ActuarialPaperLab/#research/outline) · [免费自查](https://fhw0914.github.io/ActuarialPaperLab/#review) · [本机模拟审稿](http://127.0.0.1:8773/#review)

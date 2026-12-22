@@ -67,12 +67,12 @@ def request(method,path,body=None,**extra):
     return result.status,data
 try:
     with patch('lab.connected',return_value=True):
-        assert json.loads(request('GET','/lab/status')[1])['version']==10
+        assert json.loads(request('GET','/lab/status')[1])['version']==11
         for name in lab.ASSETS:
             assert request('GET','/'+name)[0]==200
-        for path in ['/.local/v6-example.json','/.local/v5-example.json','/.local/v4-example.json','/.local/example.json','/.env','/../scripts/lab.py','/scripts/export_pdf.py']:
+        for path in ['/.local/v11-example.json','/.local/v6-example.json','/.local/v5-example.json','/.local/v4-example.json','/.local/example.json','/.env','/../scripts/lab.py','/scripts/export_pdf.py']:
             assert request('GET',path)[0]==404
-    for name in ('edition','case6','case5','case4','expand','literature','scenarios','simulate','reproduce'):
+    for name in ('edition','case11','case6','case5','case4','expand','literature','scenarios','simulate','reproduce'):
         assert request('POST','/lab/'+name,{'test':1},**{'X-Lab-Session':'bad'})[0]==403
     with patch('lab.CASE6', lab.ROOT/'app.js'),patch('lab.EDITION',lab.ROOT):
         for name in ['app.js','../app.js',None,{'bad':True}]:
@@ -101,4 +101,4 @@ finally:
     server.shutdown()
     server.server_close()
     worker.join()
-print('V10 HTTP session, private storage boundaries and PDF export contract passed.')
+print('V11 HTTP session, private storage boundaries and PDF export contract passed.')

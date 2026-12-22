@@ -58,6 +58,9 @@ const full={
   ]
 }
 const json=obj=>JSON.stringify({...full,...obj})
+const detailed='复核网络的需求与各类割。'.repeat(200)
+assert.equal(parseReferee(json({rationale:detailed}),full.issues[0].quote,'SAJ',true).rationale,detailed)
+assert.throws(()=>parseReferee(json({rationale:'a'.repeat(6001)}),'text','SAJ',true),/不完整/)
 const checks=criteria.map(({id},i)=>({
   id,status:['sound','minor','major','uncertain','sound','na'][i],
   note:['第 1 节明确费率适用哪项合同。','第 2 节的费用上限尚缺单位。','式 (2) 未说明边际导数可交换。',

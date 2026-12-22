@@ -109,6 +109,93 @@ for(const change of [
   assert.equal(calls,2)
 }
 const badProof={...second,argument:{page:1,quote:'This argument belongs to another result.'}}
+{
+  const third={...second,name:'Proposition 2.2',claim:'另一命题',proof:'另一证明',
+    statement:{page:1,quote:'Another claim is made.'},
+    argument:{page:1,quote:'This argument belongs to another result.'}}
+  const full={...verdict,rows:[row,third,second]}
+  const verified=await run(async()=>answer(full))
+  assert.equal(verified.rows.length,3)
+  const typo=field=>({...third,[field]:{page:1,quote:third[field].quote.slice(0,-1)+'!'}})
+  const patch=field=>({source:2,name:third.name,field,...third[field]})
+  const withRow=r=>({...full,rows:[row,r,second]})
+
+  // One isolated transcription failure gets at most one narrow correction.
+  // Even a different result on the same page is outside the permitted pair.
+  for(const field of ['statement','argument']){
+    let count=0, original
+    const fixed=await run(async prompt=>{
+      const input=JSON.parse(prompt.split('\nINPUT_JSON\n')[1])
+      if(++count===1){
+        original=input.sources.find(s=>s.source===2).pairs.find(p=>p.name===third.name)
+        return answer(withRow(typo(field)))
+      }
+      assert.equal(count,2)
+      assert.ok(prompt.length<=14000)
+      assert.deepEqual(input,{source:2,name:third.name,field,page:1,attempt:typo(field)[field].quote,
+        assumptions:third.assumptions,claim:third.claim,proof:third.proof,pair:original})
+      for(const excluded of [theorem,lemma,derivation,topic,verdict.plan,verdict.title])assert.ok(!prompt.includes(excluded))
+      return JSON.stringify(patch(field))
+    })
+    assert.equal(count,2)
+    assert.deepEqual(fixed,verified)
+  }
+  for(const change of [
+    {source:1},{name:second.name},{page:2},{field:'statement'},{quote:derivation},
+    {quote:'This quotation is not exact.'},{quote:third.statement.quote},
+    {verdict:'advance'},{hold:true},{rows:[]},{proof:'新论证'},null,'invalid'
+  ]){
+    let count=0
+    const result=await run(async()=>{
+      if(++count===1)return answer(withRow(typo('argument')))
+      return change==='invalid'?'invalid':JSON.stringify(change?{...patch('argument'),...change}:{hold:true})
+    })
+    assert.equal(count,2)
+    assert.equal(result.verdict,'hold')
+    assert.deepEqual(result.rows,assessment.rows)
+  }
+  const flawed=typo('statement')
+  for(const obj of [
+    {...withRow(flawed),verdict:'hold'}, {...withRow(flawed),blocker:'proof'},
+    {...withRow(flawed),comparison:'[S1:E100] [S2:E1]'},
+    withRow({...flawed,relation:'相同'}),withRow({...flawed,claim:''}),
+    withRow({...flawed,source:9}),withRow({...flawed,name:'Theorem 7'}),
+    {...full,rows:[row,flawed,second,{...flawed,name:'Theorem 8'}]},
+    withRow({...flawed,argument:typo('argument').argument}),
+    withRow({...flawed,statement:{page:99,quote:third.statement.quote}}),
+    withRow({...flawed,argument:{...third.argument,page:'1'}}),
+    withRow({...flawed,statement:{page:1,quote:'short'}}),
+    withRow({...flawed,argument:{page:1,quote:'The proof is omitted.'}})
+  ]){
+    let count=0
+    const result=await run(async()=>{count++;return answer(obj)})
+    assert.equal(count,1)
+    assert.equal(result.verdict,'hold')
+  }
+
+  // A unique whitespace difference is recoverable locally. The one follow-up
+  // remains available to fix an unrelated comparison citation on the wrong page.
+  const newline='Another\n  claim is made.'
+  const wrapped=article(2,[b.pages[0].replace(third.statement.quote,newline)],[lemma])
+  for(const mode of ['local','correct','decline']){
+    let count=0
+    const result=await run(async prompt=>{
+      if(++count===1)return answer(mode==='local'?full:{...full,comparison:'[S1:E2] [S2:E1]'})
+      const input=JSON.parse(prompt.split('\nINPUT_JSON\n')[1])
+      assert.deepEqual(Object.keys(input.fields),['comparison'])
+      assert.equal(input.rows[1].statement.quote,newline)
+      assert.ok(!input.evidence.some(e=>e.id==='S1:E2'))
+      return answer(mode==='correct'?{fields:{comparison:verdict.comparison}}:{hold:true})
+    },[a,wrapped])
+    assert.equal(count,mode==='local'?1:2)
+    assert.equal(result.verdict,mode==='decline'?'hold':'conditional')
+    assert.equal(result.rows.length,3)
+    const {start,end,quote}=result.rows[1].statement
+    assert.equal(quote,newline)
+    assert.equal(wrapped.pages[0].slice(start,end),quote)
+    assert.equal(result.plan,full.plan)
+  }
+}
 for(const valid of [true,false]){
   let count=0
   const fixed=await run(async prompt=>{

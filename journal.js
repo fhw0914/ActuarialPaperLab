@@ -110,6 +110,15 @@ export function assembleRecords(sources,metadata=[]){
     const match=rows.filter(r=>r.doi===doi(p?.doi)&&canonical(r.title)===canonical(p?.title))
     const saved=match.find(r=>r.provider==='Crossref')||match.find(r=>r.provider!=='用户补充')
     const r=saved||normal(p)||match[0]
+    // During metadata throttling a verified PDF can have only a short
+    // catalogue entry. Fill gaps without replacing the recorded identity.
+    if(!saved&&r){
+      const supplement=match.find(m=>m.year===r.year&&m.authors.length===r.authors.length&&
+        m.authors.every((a,k)=>canonical(a.family)===canonical(r.authors[k].family)))
+      if(supplement){
+        for(const k of ['volume','issue','pages'])if(!r[k])r[k]=supplement[k]
+      }
+    }
     const original=s.reading?.evidence
     const evidence=(Array.isArray(original)?original:[]).filter(x=>Number.isInteger(x?.page)&&x.page>0&&typeof x.quote==='string'&&tidy(x.quote))
       .map(({page,quote})=>({page,quote}))
@@ -257,7 +266,12 @@ export function bibFile(records){
     const fields={author:r.authors.map(a=>a.family+(a.given?', '+a.given:'')).join(' and '),
       title:r.title,year:r.year,journal:r.journal,volume:r.volume,number:r.issue,
       pages:r.pages.replaceAll('–','--'),doi:r.doi}
-    return '@article{'+(canonical(r.authors[0].family).replace(/[^a-z]/g,'')||'work')+r.stamp+'_'+(i+1)+',\n'+
+    const arxiv=/^10\.48550\/arxiv\.(\d{4}\.\d{4,5})$/i.exec(r.doi)
+    if(arxiv){
+      delete fields.journal
+      Object.assign(fields,{archivePrefix:'arXiv',eprint:arxiv[1],note:'Preprint'})
+    }
+    return (arxiv?'@misc{':'@article{')+(canonical(r.authors[0].family).replace(/[^a-z]/g,'')||'work')+r.stamp+'_'+(i+1)+',\n'+
       Object.entries(fields).filter(([,v])=>v).map(([k,v])=>'  '+k+' = {'+(k==='title'?'{'+safe(v)+'}':safe(v))+'}').join(',\n')+'\n}'
   }).join('\n\n')+'\n'
 }

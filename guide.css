@@ -198,3 +198,27 @@
  .reviewSettings .seatSelect label>span:last-child{font-size:11px}
 }
 @media print{.sourceReview{display:none}}
+
+/* Read the current version and the preceding decision side by side. */
+.roundAudit{margin:16px 0;padding:18px 20px;border:1px solid #cbded3;background:#f6faf6;border-radius:12px}
+.roundAudit p,.roundAudit small{color:#486657;overflow-wrap:anywhere;font-size:13px;line-height:1.65}
+.roundAudit .roundFlag{padding:9px 13px;border-left:3px solid #ae7940;color:#79460e;background:#fef6e5}
+.roundScroll{overflow-x:auto;margin:10px 0}
+.roundScroll table{width:100%;border-collapse:collapse;white-space:nowrap;color:#133c33;font-variant-numeric:tabular-nums;font-size:14px}
+.roundScroll td,.roundScroll th{text-align:left;border-bottom:1px solid #dbe8df;padding:9px 7px}
+.roundAudit details{margin-top:10px}
+.roundAudit summary{font-size:14px;color:var(--green);cursor:pointer}
+.roundAudit .changeList article{margin:14px 0 0;border-top:1px solid #dbe8df;padding-top:10px}
+.roundAudit .changeList strong{font-size:14px}
+.replyField{font-size:14px;display:block;margin:15px 0 0;color:#315e49}
+.replyField textarea,.journalScope #authorNotes{display:block;width:100%;margin-top:7px;padding:10px 12px;line-height:1.65;font-size:14px;resize:vertical;overflow-wrap:anywhere}
+.replyField small{display:block;color:#527764;font-size:12px}
+.notesText{white-space:pre-wrap;line-height:1.65;overflow-wrap:anywhere}
+@media(max-width:620px){.roundAudit{padding:12px}.roundScroll td,.roundScroll th{font-size:13px;padding:7px 5px}.roundScroll th[scope=row]{position:sticky;left:0;background:#f6faf6}}
+.seatSwitch{display:flex;gap:6px;flex-wrap:wrap;margin-top:18px}
+.seatSwitch button{background:var(--paper);border:1px solid var(--line);color:#375649;font-size:13px;border-radius:7px;padding:7px 13px}
+.seatSwitch button[aria-pressed=true]{background:#164538;color:white;border-color:#164538}
+.meetingSeats{grid-template-columns:repeat(auto-fit,minmax(min(100%,327px),1fr));align-items:start}
+.meetingSeats .seat[hidden]{display:none}
+.meetingSeats summary{font-size:14px}
+.meetingSeats .seat blockquote{overflow-wrap:anywhere}

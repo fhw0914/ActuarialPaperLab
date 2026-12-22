@@ -7,7 +7,7 @@ export const localURL='http://127.0.0.1:8773'
 const isMacLab=location.origin===localURL
 const usageURL='https://chatgpt.com/codex/settings/usage'
 const authHelp='https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan'
-let session='',ready=false,example=false,caseReady=false,case4=false,case5=false,case6=false,oa={},shelf=new Map(),papers=[],catalog,ui,db
+let session='',ready=false,example=false,caseReady=false,case4=false,case5=false,case6=false,case11=false,oa={},shelf=new Map(),papers=[],catalog,ui,db
 let query='',journal='',onlyOA=true,shown=7,chosen=[],seed='',proposals=[],paperSet=[],view='catalog',selection=''
 let stats={calls:0,inputs:0,outputs:0,cached:0,unknown:0}
 let active=null,flow
@@ -64,7 +64,7 @@ async function connect(){
     const r=await fetch('/lab/status',{headers:{'X-Lab-Client':'studio'},cache:'no-store'})
     const status=await r.json()
     if(status.app!=='ActuarialLab')return
-    session=status.session;ready=status.ready;example=!!status.example;caseReady=!!status.case;case4=!!status.case4;case5=!!status.case5;case6=!!status.case6
+    session=status.session;ready=status.ready;example=!!status.example;caseReady=!!status.case;case4=!!status.case4;case5=!!status.case5;case6=!!status.case6;case11=!!status.case11
   }catch{}
 }
 async function post(route,body,signal){
@@ -259,7 +259,7 @@ function openUpload(doi){
   file.dataset.doi=doi;file.value='';file.click()
 }
 async function execute(action,value){
-  if(active?.inline&&['read','fetch','check','erase','example','case6','case5','case4','case','replace','draft','propose'].includes(action))
+  if(active?.inline&&['read','fetch','check','erase','example','case11','case6','case5','case4','case','replace','draft','propose'].includes(action))
     return ui.toast('请先停止当前研究，再更改全文或开始新任务。')
   switch(action){
     case 'usage':info();return
@@ -329,7 +329,7 @@ async function execute(action,value){
       const body=await manuscript(opts)
       ui.newPaper(body,opts);return
     }
-    case 'case6':case 'case5':case 'case4':case 'case':{
+    case 'case11':case 'case6':case 'case5':case 'case4':case 'case':{
       const {doc,articles}=await post(action,{})
       register(doc.study.external||[],catalog,oa)
       if(!ui.getDoc(doc.id)){
@@ -383,7 +383,13 @@ export async function manuscript({mode,topic,journal,papers,text,selected},note=
 export const studio={
   projects:all=>flow.projects(all),
   referee:(fn,meter)=>processTask('模拟审稿',ask=>fn(ask('review')),true,meter),
-  panel:fn=>processTask('四刊模拟会审',ask=>fn(ask('review'),notify)),
+  panel:fn=>{
+    let last=null
+    return processTask('四刊模拟会审',ask=>fn(prompt=>{
+      last=null
+      return ask('review')(prompt)
+    },notify,()=>last),false,u=>{last=u})
+  },
   extracts:dois=>evidenceSources(dois).map(({paper,reading})=>({doi:paper.doi,title:paper.title,
     extracts:reading.evidence.map(({quote,page})=>({quote,page}))})),
   get online(){return ready},
@@ -420,7 +426,7 @@ export const studio={
       literature:(terms,dois,signal)=>post('literature',{terms,dois},signal),
       scenarios:signal=>post('scenarios',{},signal),simulate:(plan,signal)=>post('simulate',{plan},signal),
       register:rows=>register(rows,catalog,oa),
-      badge,info,example,caseReady,case4,case5,case6,stop,update,retrieve,busy:()=>!!active,process:processTask})
+      badge,info,example,caseReady,case4,case5,case6,case11,stop,update,retrieve,busy:()=>!!active,process:processTask})
     document.addEventListener('click',e=>{
       const target=e.target.closest('[data-lab]')
       if(!target)return

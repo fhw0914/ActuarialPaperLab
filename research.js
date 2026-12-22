@@ -610,10 +610,15 @@ export async function writePaper({mode,topic = '',journal = 'IME',sources = [],t
   const worst = mode === 'revise' && editsTask.length > task.length ? editsTask : task
   // Keep typical research manuscripts together, especially proofs that
   // refer to assumptions in earlier sections. Very large inputs still chunk.
-  const limit = journalArticle ? 85000 :
+  const emptyInput={...input,text:'',part:999999,partCount:999999}
+  // Keep proofs, their applications and the selected comments in one request
+  // when the manuscript just exceeds the standard envelope. Reserve only the
+  // existing minimum evidence allowance. Larger papers still split.
+  const fullSize=JSON.stringify(text).length+8500-contextBudget(worst,emptyInput,0)
+  const limit = journalArticle ? Math.max(85000,Math.min(120000,fullSize)) :
     mode !== 'draft' && text.includes('<!-- actuarial-simulation -->') && text.length<=70000 ? 95000 :
     mode !== 'draft' && text.length >= 15000 && text.length <= 35000 ? 60000 : LIMIT
-  const room = contextBudget(worst,{...input, text:'', part:999999, partCount:999999},limit)
+  const room = contextBudget(worst,emptyInput,limit)
   const notesRoom = Math.min(room-1200,Math.max(8500,room-JSON.stringify(text).length))
   const pack = evidencePack(sources,notesRoom)
   const parts = split(text,room-JSON.stringify(pack).length)
@@ -962,7 +967,7 @@ function claimsExperiment(raw){
     /\bour (?:(?:monte carlo|simulation|numerical|empirical) (?:stud(?:y|ies)|experiments?|results|estimates)|simulations?|experiments?) (?:used|reported|yielded|confirmed|revealed|demonstrated|(?:show|confirm|reveal|demonstrate)s?)\b/i.test(text)
 }
 
-export async function manuscript({topic, journal='IME', sources=[], assessment,critique,sections={},experiment=null,literature=null},ask,progress=()=>{}) {
+export async function manuscript({topic, journal='IME', sources=[], assessment,critique,sections={},experiment=null,literature=null,authorNotes},ask,progress=()=>{}) {
   if (!['advance','conditional'].includes(assessment?.verdict)) throw new Error('创新性审查尚未通过，已停止写作。')
   if (assessment.rows?.some(row=>proofNotice(row.argument?.quote)))
     throw new Error('对照的证明片段仅说明证明被省略或另附，请补充证明全文后重新评估。')
@@ -976,7 +981,7 @@ export async function manuscript({topic, journal='IME', sources=[], assessment,c
     if(literature.length<20||sources.some((s,i)=>literature[i]?.doi!==s.paper.doi.toLowerCase()||literature[i].id!=='S'+(i+1)))
       throw new Error('长稿文献集与原始精读记录不符，请重新核对。')
     const {longManuscript}=await import('./longform.js')
-    const raw=await longManuscript({topic:question,journal,sources,assessment,critique,sections,experiment,literature},ask,progress)
+    const raw=await longManuscript({topic:question,journal,sources,assessment,critique,sections,experiment,literature,authorNotes},ask,progress)
     if(!sections.rebuildExperiment&&!experiment&&claimsExperiment(raw))throw new Error('理论稿含未执行的实验声明，请核对算例。')
     const used=new Set([...raw.matchAll(/\[(S\d+)(?::n)?\]/g)].map(m=>m[1]))
     if([...compared].filter(id=>used.has(id)).length<2)throw new Error('长稿遗漏了用于命题对照的两篇精读来源。')

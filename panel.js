@@ -159,7 +159,9 @@ export function parseReferee(raw,body,journal,strict=false,rubricVersion){
       report[key]=d[key].map(s=>s.trim())
     }
     for(const key of ['rationale','limitations']){
-      if(!clean(d[key],1800))fail()
+      // A referee may work through several calculations in the rationale.
+      // Keep it verbatim, with a separate bound from the short summary.
+      if(!clean(d[key],key==='rationale'?6000:3000))fail()
       report[key]=d[key].trim()
     }
   }
@@ -238,14 +240,14 @@ export async function reviewRound(doc,round,sources,ask,save=()=>{},progress=()=
       received=true
       reply=parseReferee(raw,body,name,strict,rubricVersion)
     }catch(error){
-      if(!independent)throw error
+      if(!independent&&!options.recordAttempts)throw error
       failure=error
     }
     // A changed version, cancellation or failed checkpoint must never trigger
     // another paid request. Only one seat's request/format errors are local.
     verify()
     const stopped=failure?.name==='AbortError'
-    if(independent){
+    if(independent||options.recordAttempts){
       const status=reply?'done':stopped?'stopped':received?'invalid':'failed'
       const attempt={journal:name,status,elapsedMs:Math.max(1,Math.round(performance.now()-start))}
       const u=usage?.()
@@ -260,7 +262,7 @@ export async function reviewRound(doc,round,sources,ask,save=()=>{},progress=()=
     }
     if(reply)round.reviews.push(reply)
     await save()
-    if(stopped)throw failure
+    if(stopped||failure&&!independent)throw failure
   }
 }
 
@@ -354,8 +356,8 @@ function excerpt(s){
 
 // Keep every seat's reasoning intact. Quoting one sentence need not mean
 // that two referees agree, and an unmatched quote is still worth checking.
-export function responseChecklist(record){
-  const round=record.panel[0]
+export function responseChecklist(record,index=0){
+  const round=record.panel[index]
   const {seats,dimensions}=panelSummary(round,record.versions[round.version].body)
   const out=['# '+prose(record.title)+' · 逐条回复清单',
     '对照本次送审副本核查。模拟意见须逐项判断，行号仅适用于送审原文。']
@@ -371,10 +373,17 @@ export function responseChecklist(record){
       out.push('### '+journal+' · '+label+' '+n+' · '+prose(i.section),
         (i.verified?'':'待人工定位 · ')+prose(i.location),excerpt(i.quote),
         '**审稿意见**　'+prose(i.problem),'**建议**　'+prose(i.fix),
-        '- [ ] 已核查原稿与证据\n- [ ] 已记录处理决定\n- [ ] 已准备回复',
-        '**作者回复及依据**　','**修改后位置或未采纳理由**　')
+        '- [ ] 已核查原稿与证据\n- [ ] 已记录处理决定\n- ['+(i.response?.trim()?'x':' ')+'] 已准备回复',
+        '**作者回复及依据**　'+(i.response?prose(i.response):''),'**修改后位置或未采纳理由**　')
     }
   }
+  for(const {journal,report} of seats){
+    if(!report?.suggestions?.length)continue
+    out.push('## '+journal+' · 后续建议',
+      report.suggestions.map((s,i)=>(i+1)+'. '+prose(s)).join('\n'),
+      '**回复与修改位置**　'+prose(report.suggestionReply||''))
+  }
+  if(round.response)out.push('## 本轮处理记录',prose(round.response))
   return out.join('\n\n')
 }
 
@@ -431,6 +440,7 @@ export function panelMarkdown(d,index){
         }
       }
       if(j.suggestions?.length)out.push('#### 后续建议',j.suggestions.map(x=>'- '+prose(x)).join('\n'))
+      if(j.suggestionReply)out.push('#### 对后续建议的回复',prose(j.suggestionReply))
       if(j.rationale)out.push('#### 决定依据',prose(j.rationale))
       if(j.limitations)out.push('#### 核验局限',prose(j.limitations))
     }

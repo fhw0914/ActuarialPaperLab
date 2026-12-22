@@ -18,6 +18,7 @@ from urllib.request import urlopen
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLE = ROOT / '.local' / 'example.json'
 CASE = ROOT / '.local' / 'v3-example.json'
+CASE11 = ROOT / ".local" / "v11-example.json"
 CASE6 = ROOT / '.local' / 'v6-example.json'
 EDITION = ROOT / '.local' / 'V6' / 'output'
 EDITION_TYPES = {'article.pdf':'application/pdf','article.tex':'text/plain',
@@ -28,7 +29,7 @@ HOST, PORT = '127.0.0.1', 8773
 ORIGIN = f'http://{HOST}:{PORT}'
 ASSETS = {'index.html', 'assets/mark.svg', 'data/papers.json', 'data/open_access.json',
           'app.js', 'panel.js', 'referee.js', 'referee.css', 'workspace.js', 'starter.js', 'work.css', 'journal.js', 'longform.js',
-          'criteria.js', 'guide.js', 'example.js', 'example.css', 'guide.css',
+          'criteria.js', 'guide.js', 'rounds.js', 'example.js', 'example.css', 'guide.css',
           'engine.js', 'graphic.js', 'icons.js', 'import.js', 'library.js',
           'evolution.js', 'frontier.js', 'numerical.js', 'theorem.js', 'discovery.js', 'latex.js', 'pipeline.js', 'autopilot.js', 'autopilot.css',
           'model.js', 'research.js', 'studio.js', 'typeset.js', 'style.css', 'math.css', 'studio.css'}
@@ -151,8 +152,8 @@ class Lab(BaseHTTPRequestHandler):
         if path=='/lab/status':
             if not self.same() or self.headers.get('X-Lab-Client')!='studio':
                 return self.send_data(403,{})
-            return self.send_data(200,{'app':'ActuarialLab','version':10,'session':TOKEN,
-                                       'example':EXAMPLE.is_file(), 'case':CASE.is_file(), 'case4':CASE4.is_file(), 'case5':CASE5.is_file(), 'case6':CASE6.is_file(), 'ready':connected()})
+            return self.send_data(200,{'app':'ActuarialLab','version':11,'session':TOKEN,
+                                       'example':EXAMPLE.is_file(), 'case':CASE.is_file(), 'case4':CASE4.is_file(), 'case5':CASE5.is_file(), 'case6':CASE6.is_file(), 'case11':CASE11.is_file(), 'ready':connected()})
         name='index.html' if path=='/' else path[1:]
         if name not in ASSETS or not (ROOT/name).is_file():
             return self.send_data(404,{})
@@ -185,6 +186,8 @@ class Lab(BaseHTTPRequestHandler):
                 if not isinstance(name,str) or name not in EDITION_TYPES or not (EDITION/name).is_file():
                     return self.send_data(404,{'error':'本机未找到对应的案例附件。'})
                 return self.send_data(200,(EDITION/name).read_bytes(),EDITION_TYPES[name])
+            if self.path=='/lab/case11' and CASE11.is_file():
+                return self.send_data(200,CASE11.read_bytes())
             if self.path=='/lab/case6' and CASE6.is_file():
                 return self.send_data(200,CASE6.read_bytes())
             if self.path=='/lab/case5' and CASE5.is_file():

@@ -44,6 +44,15 @@ const array=String.raw`\begin{array}{c|rr}K&1&2\\\hline p&0&1\end{array}`
 assert.ok(toLatex('$$'+array+'$$').includes(array))
 assert.ok(!toLatex('$$'+array.replace('c|rr','@{unsafe}rr')+'$$').includes('\\begin{array}'))
 const tex = toLatex(article)
+const longPaper='## Abstract\n\n'+'Contractual limits. '.repeat(3300)+'\n\n## 8. Conclusion\n\n## References\n'
+assert.match(toLatex(longPaper),/margin=23mm/)
+assert.match(toLatex(longPaper.replace('8.','6.')),/margin=26mm/)
+assert.match(toLatex(longPaper),/11pt,a4paper/)
+const manual=toLatex('# Paper\n## 2. Literature\n### Evidence\n#### Margins\n## 3. Model\n### Bounds')
+assert.match(manual,/\\subsection\*\{Evidence\}/)
+assert.match(manual,/\\subsubsection\*\{Margins\}/)
+assert.match(manual,/\\subsection\*\{Bounds\}/)
+assert.match(toLatex('# Paper\n## Model\n### Bounds'),/\\subsection\{Bounds\}/)
 for (const expected of [
   '\\papertitle{Pricing \\(X_t\\) under a 2\\% loading \\& finite limits}',
   '\\begin{summary}', 'Müller \\& García', '\\$100 payment and a \\$250',
@@ -116,3 +125,10 @@ if (process.argv.includes('--compile')) {
   }
 }
 console.log('LaTeX tests passed.')
+
+const nestedLimits=String.raw`\max_{\substack{1\le k\le n\\0\le t\le k}}\frac{q_{kt}}{M_{kt}}`
+assert.ok(toLatex('$$'+nestedLimits+'$$').includes(nestedLimits))
+for(const malformed of [String.raw`\substack\input{x}`,String.raw`\substack{A}\\B`,String.raw`\substack A`,String.raw`\substack{A`]){
+  assert.ok(toLatex('$$'+malformed+'$$').includes('\\texttt{'))
+}
+assert.ok(toLatex('$$\nA=\\ \n'+nestedLimits+'\n$$').includes(nestedLimits))

@@ -75,7 +75,7 @@ def _query(host, params):
     try:
         deadline = time.monotonic() + 14
         conn.request("GET", "/works?" + urlencode(params), headers={
-            "User-Agent":"ActuarialLab/10.0 (open research discovery)",
+            "User-Agent":"ActuarialLab/11.0 (open research discovery)",
             "Accept":"application/json", "Accept-Encoding":"identity",
         })
         with conn.getresponse() as response:

@@ -412,7 +412,7 @@ for (const mode of ['review','revise']) {
   const edit=(before,after,text=journalText)=>writePaper({
     mode:'revise',text,sources,selected:[{...issue,quote:before}]
   },async prompt=>{
-    assert.ok(prompt.length<=85000)
+    assert.ok(prompt.length<=120000)
     assert.match(prompt,/author–year citations/)
     assert.ok(prompt.includes(writingGuidance))
     assert.match(prompt,/author's title verbatim/)
@@ -448,5 +448,19 @@ for (const mode of ['review','revise']) {
   })
   const multi=expanded.replace('The cap equals',filler.repeat(850)+'The cap equals')
   assert.equal(await edit(before,after,multi),multi.replace(before,after))
+  const dense=journalText.replace('The cap equals','State bounds. '.repeat(5650)+'The cap equals')
+  let requests=0
+  const revised=await writePaper({mode:'revise',text:dense,sources,selected:[{...issue,quote:before}]},async prompt=>{
+    requests++
+    const data=JSON.parse(prompt.split('\nINPUT_JSON\n')[1])
+    assert.equal(data.partCount,1)
+    assert.equal(data.text,dense)
+    assert.ok(prompt.length<=120000)
+    return answer({edits:[{before,after}]})
+  })
+  assert.equal(requests,1)
+  assert.equal(revised,dense.replace(before,after))
+  const longer=multi.replace('The cap equals',filler.repeat(1100)+'The cap equals')
+  assert.equal(await edit(before,after,longer),longer.replace(before,after))
 }
 console.log('Research checks passed. All model calls were mocked.')

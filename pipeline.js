@@ -246,7 +246,7 @@ export async function runPipeline(job,io,engine=defaults){
       return job.experiment
     }
     const literature=job.journalLength?await prepareLiterature(job,sources,io,call('search'),step):null
-    const body=await engine.manuscript({...params,sections:job.sections,literature,experiment:v4&&(!v7||job.numerical)?experiment:null},
+    const body=await engine.manuscript({...params,sections:job.sections,literature,authorNotes:job.authorNotes,experiment:v4&&(!v7||job.numerical)?experiment:null},
       call('draft'),line=>step(job.experiment||v7&&(job.sections.core||job.sections.longform?.parts?.core)?4:3,line))
     check()
     const refs=job.read.map(r=>r.doi)
@@ -256,7 +256,7 @@ export async function runPipeline(job,io,engine=defaults){
     job.docId=job.id
     job.doc={id:job.id,time:Date.now(),body,title:titleOf(body),journal,lang:'en',topic,
       versions:[{time:Date.now(),body,label:'英文初稿'}],selected:[],round:0,deep:true,refs,requiredRefs:[...refs],
-      study:{cited:job.cited,literatureWarnings:job.literatureWarnings,assessment:job.assessment,critique:job.critique,innovation:job.innovation,numericalNote:job.numericalNote,history:job.history,external:job.external,searchLog:job.searchLog,
+      study:{authorNotes:job.authorNotes,cited:job.cited,literatureWarnings:job.literatureWarnings,assessment:job.assessment,critique:job.critique,innovation:job.innovation,numericalNote:job.numericalNote,history:job.history,external:job.external,searchLog:job.searchLog,
         originalTopic:job.topic,direction:topic,skipped:job.skipped,experiment:job.experiment,firstAssessment:job.firstAssessment,terms:job.terms,read:job.read,nearby:job.matches.filter(d=>!refs.includes(d)).slice(0,15)}}
     job.savedAt=job.doc.time
     save(job,true)

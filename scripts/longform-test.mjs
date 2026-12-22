@@ -65,8 +65,11 @@ function section(data,{to=24,bad='',budget=false}={}){
 
 {
   const input=params(),calls=[]
+  await assert.rejects(longManuscript({...input,authorNotes:'x'.repeat(4001)},never),/4,000/)
+  input.authorNotes='Check the low-count bound.'
   const raw=await longManuscript(input,async prompt=>{
     const data=parse(prompt)
+    assert.equal(data.proposal.authorNotes,input.authorNotes)
     assert.ok(prompt.includes(writingGuidance)&&prompt.includes(reviewGuidance))
     assert.match(prompt,/manuscript must stay in English/)
     assert.deepEqual(data.outline.map(row=>row.section),[1,2,3,4,5,6,7,8])
@@ -267,3 +270,19 @@ await assert.rejects(longManuscript(params(),async prompt=>
   assert.ok(!Object.hasOwn(invalid.sections.longform,'experiment'))
 }
 console.log('Long research article checks passed. All literature, model output and experiments are synthetic.')
+
+{
+  // A formula-heavy 1,300-word core within the cumulative budget should not
+  // trigger another paid turn. A missing proof still fails on the same text.
+  for(const [target,dense,proof,expected] of [[1312,true,true,1],[1312,false,true,2],[1100,true,true,2],[1312,true,false,2]]){
+    let calls=0
+    const result=await longManuscript(params(),async prompt=>{
+      const d=parse(prompt)
+      if(d.stage!=='core'||++calls>1)return section(d)
+      const raw=section({...d,target})+(dense?'\n\n$$\nX=1\n$$\n'.repeat(4):'')
+      return proof?raw:raw.replace('**Proof.**','')
+    })
+    assert.ok(result.includes('## 8.'))
+    assert.equal(calls,expected)
+  }
+}
