@@ -143,7 +143,7 @@ function badge(){
   return b('usage',`<i class="lamp ${ready?'lit':''}"></i>${stateText()}${isMacLab?' · <span class="labCount">'+count()+'</span> tokens':''}`,'labBadge')
 }
 function render(arg){
-  if(!arg||arg.startsWith('topic=')||arg.startsWith('project='))return flow.render(arg)
+  if(!arg||arg==='outline'||arg.startsWith('topic=')||arg.startsWith('project='))return flow.render(arg)
   if(arg&&catalog.has(arg)){
     query=arg;onlyOA=false;view='catalog';journal=''
     if(isMacLab&&!chosen.includes(arg)&&chosen.length<6){chosen.push(arg);persist()}

@@ -5,6 +5,7 @@ import {longManuscript} from '../longform.js'
 import {assembleRecords,typesetArticle,addSupplements,prepareLiterature,literatureGap} from '../journal.js'
 import {manuscript} from '../research.js'
 import {simulationBlock} from '../numerical.js'
+import {reviewGuidance,writingGuidance} from '../criteria.js'
 
 const never=()=>assert.fail('an external operation should not be needed')
 const stages=['model','core','extension','illustration','limitations','conclusion','literature','opening']
@@ -66,6 +67,16 @@ function section(data,{to=24,bad='',budget=false}={}){
   const input=params(),calls=[]
   const raw=await longManuscript(input,async prompt=>{
     const data=parse(prompt)
+    assert.ok(prompt.includes(writingGuidance)&&prompt.includes(reviewGuidance))
+    assert.match(prompt,/manuscript must stay in English/)
+    assert.deepEqual(data.outline.map(row=>row.section),[1,2,3,4,5,6,7,8])
+    if(data.stage==='opening'){
+      const core=data.outline[3]
+      assert.equal(core.title,'## 4. Main result and proof')
+      assert.equal(core.cues[1].paragraph,2)
+      assert.ok(core.cues[1].start.startsWith('**Proof.**'))
+      assert.ok(data.prior.core.includes(core.cues[1].start))
+    }
     assert.ok(data.literature.slice(2).every(r=>r.scope==='abstract'))
     assert.ok(!data.repair)
     assert.ok(!data.experiment)
@@ -120,7 +131,11 @@ function section(data,{to=24,bad='',budget=false}={}){
     calls.push(d.stage)
     assert.ok(!d.experiment)
     if(d.stage==='literature'&&!d.repair)return section(d,{to:19})
-    if(d.stage==='literature')assert.match(d.repair.issue,/20/)
+    if(d.stage==='literature'){
+      assert.match(d.repair.issue,/20/)
+      assert.ok(prompt.includes(writingGuidance))
+      assert.match(prompt,/retain small, null and adverse findings/)
+    }
     return section(d,{to:20})
   })
   assert.deepEqual(calls,[...stages.slice(0,-1),'literature','opening'])

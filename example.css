@@ -1,0 +1,151 @@
+/* Local teaching note and pricing calculator */
+.actuarialExample{
+  --exCopper:#975327;--exTone:#4f635a;--exRule:#d8e3db;
+  max-width:1160px;font-variant-numeric:tabular-nums;scroll-margin-top:16px
+}
+.actuarialExample [hidden]{display:none!important}
+.exIntro,.exHeading,.exTop,.exBarLabels,.exFolio,.exBelow,.exIntroNav,.exLegend,.exHandoff,.exKicker,.exVersion,.exIndexes{display:flex;align-items:center}
+.exIntro,.exHeading,.exTop,.exBarLabels,.exFolio,.exBelow{justify-content:space-between;gap:16px}
+.exIntro{align-items:flex-end;gap:24px;margin-bottom:28px}
+.exKicker{font-size:12px;line-height:1.5;letter-spacing:.12em;font-weight:600;color:var(--green);gap:10px}
+.exKicker::before{content:'';width:26px;height:2px;background:#43896f}
+.exIntro h1{font-size:clamp(31px,3.3vw,45px);margin:12px 0 10px;letter-spacing:.015em;line-height:1.3}
+.exIntro p,.exIntroText{max-width:48em;font-size:15px;line-height:1.8;color:var(--exTone)}
+.exIntroNav,.exHandoff{gap:11px;flex-shrink:0;flex-wrap:wrap}
+.exIntroNav{padding-bottom:4px}
+.exIntroNav svg{transform:rotate(90deg)}
+.exLab{display:grid;grid-template-columns:minmax(0,.93fr) minmax(0,1.07fr);border:1px solid #d0e0d6;border-radius:17px;overflow:hidden;background:white;box-shadow:0 5px 18px #233f3206}
+.exInputs,.exRisk{min-width:0;padding:clamp(22px,2.5vw,34px) clamp(24px,3vw,42px)}
+.exInputs{background:linear-gradient(140deg,#f3f8ef 0%,#edf5ef 75%);border-right:1px solid var(--exRule)}
+.exTop h2{font-size:18px;letter-spacing:.02em}
+.exTop button{font-size:13px;line-height:24px}
+.exPrice{display:flex;align-items:baseline;gap:3px;line-height:1.12;color:var(--green2);margin:19px 0 8px}
+.exPrice span,.exPrice strong{font-family:var(--serif);font-weight:400}
+.exPrice strong{font-size:clamp(50px,5vw,66px);letter-spacing:-.045em;font-variant-numeric:lining-nums tabular-nums}
+.exPrice span{font-size:29px;margin-right:4px}
+.exPrice small{font-size:13px;margin-left:10px;color:#546658}
+.exBlend,.exBarLabels,.exSmall,.exTrial{font-size:14px;color:var(--exTone)}
+.exBlend b,.exBarLabels b{font-weight:600;color:#203f31}
+.exBar{height:7px;border-radius:4px;overflow:hidden;background:#bdd5c5;margin:22px 0 7px}
+.exBar div{height:100%;background:var(--green)}
+.exBarLabels{font-size:13px;gap:7px;margin-bottom:26px}
+.exBarLabels span:first-child,.exBarLabels span:first-child b{color:var(--green2)}
+.exControl{display:grid;grid-template-columns:auto auto;gap:4px 12px;align-items:baseline;font-size:14px;--dial:#11694f}
+.exControl+.exControl{margin-top:11px}
+.exControl label{font-weight:500}
+.exControl output{justify-self:end;color:var(--dial);font-weight:600}
+.exControl input[type=range]{
+  width:100%;height:23px;grid-column:1/-1;cursor:pointer;appearance:none;padding:0;background:none;border:0;
+  box-shadow:none;margin:0;accent-color:var(--dial);--rail:linear-gradient(to right,var(--dial) 0 var(--portion,0%),#ccd9d0 var(--portion,0%) 100%)
+}
+.exControl input[type=range]:focus-visible{outline:2px solid var(--dial);outline-offset:3px}
+.exControl input::-webkit-slider-runnable-track{height:4px;background:var(--rail);border-radius:4px}
+.exControl input::-moz-range-track{height:4px;background:var(--rail);border-radius:4px}
+.exControl input::-webkit-slider-thumb{appearance:none;width:16px;height:16px;background:var(--dial);border-radius:50%;border:2px solid white;box-shadow:0 0 0 1px var(--dial);margin-top:-6px}
+.exControl input::-moz-range-thumb{width:12px;height:12px;background:var(--dial);border-radius:50%;border:2px solid white;box-shadow:0 0 0 1px var(--dial)}
+.exSmall{font-size:13px;line-height:1.72;margin-top:8px}
+.exInputs .exSmall{border-top:1px solid #d3e1d5;padding-top:13px;margin-top:17px}
+.exLegend{gap:17px;font-size:12px;color:var(--exTone);margin:13px 0 1px}
+.exLegend span{display:inline-flex;align-items:center;gap:6px}
+.exLegend span::before{content:'';height:8px;width:8px;background:#087358;border-radius:50%}
+.exLegend span+span::before{background:#b76832}
+#ex-chart svg{display:block;width:100%;max-height:216px}
+.exRisk .exControl{--dial:var(--exCopper)}
+.exTrial{margin-top:5px;line-height:1.6}
+.exTrial b{color:#293f34;font-weight:600}
+.exSmall strong{font-weight:600;color:var(--green)}
+.exNotice,.exCredit,.exBelow>p{font-size:13px;line-height:1.7;color:#607267}
+.exNotice{margin-top:14px}
+.exChapter{scroll-margin-top:20px;margin-top:55px}
+.exHeading{margin:10px 0 8px}
+.exHeading h2{font:600 clamp(25px,2.3vw,33px)/1.4 var(--serif);letter-spacing:.01em}
+.exVersion{padding:4px;border:1px solid #d4dfd8;background:#edf3ee;border-radius:10px;gap:3px}
+.exVersion button{padding:7px 21px;line-height:1.5;border-radius:6px;color:#4e6559;font-size:14px;white-space:nowrap}
+.exVersion button[aria-pressed=true]{background:white;box-shadow:0 1px 4px #2b53351c;color:var(--green2);font-weight:600}
+.exIndexes{gap:clamp(16px,2.5vw,36px);border-bottom:1px solid var(--exRule);margin:18px 0 23px}
+.exIndexes button{display:inline-flex;gap:9px;align-items:baseline;color:#53675b;font-size:15px;white-space:nowrap;padding:9px 2px 12px;border-bottom:2px solid transparent;margin-bottom:-1px}
+.exIndexes button span{font:italic 15px var(--serif)}
+.exIndexes button[aria-pressed=true]{border-color:var(--green);color:var(--green);font-weight:600}
+.exVersion button:hover,.exIndexes button:hover{color:var(--green2)}
+.exRead{display:grid;grid-template-columns:minmax(0,1.85fr) minmax(245px,1fr);gap:clamp(24px,3.4vw,52px);align-items:start}
+.exSheet{background:white;border:1px solid #dfe3dc;box-shadow:0 4px 14px #2d452d08;border-radius:5px;padding:clamp(22px,3vw,42px) clamp(24px,4vw,60px);color:#202f27;font:17px/1.75 var(--serif);overflow-wrap:anywhere}
+.exFolio{border-bottom:1px solid #d6ded6;padding-bottom:12px;color:#68776c;font:500 11px/1.35 Arial,sans-serif;letter-spacing:.14em;text-transform:uppercase}
+.exSheet h3{margin:24px 0 23px;text-align:center;font:600 clamp(23px,2vw,28px)/1.34 var(--serif);text-wrap:balance}
+.exSheet h4{font-size:18px;margin-bottom:7px}
+.exSheet p+p{margin-top:12px}
+.exSheet mark{background:#f8e7cc;color:inherit;box-decoration-break:clone;-webkit-box-decoration-break:clone;padding:1px 3px;border-radius:2px}
+.exRead[data-kind=revision] mark{background:#daf0e1}
+.exRead .exEquation{font-style:italic;padding:7px 0;text-align:center}
+.exNotes{padding:23px 4px 0;border-top:2px solid #bb8254;overflow-wrap:anywhere}
+.exNotes .exKicker{color:var(--exCopper)}
+.exNotes .exKicker::before{display:none}
+.exNotes h3{margin:10px 0 12px;font:600 21px/1.5 var(--serif)}
+.exNotes p,.exProofGrid p,.exBoundary p{color:#40574b;font-size:15px;line-height:1.9}
+.exCheck{background:#f8f3e9;color:#70462b;border-left:2px solid #bf895c;padding:12px 15px;margin:17px 0 22px;font:italic 17px/1.5 var(--serif)}
+.exNotes h4{margin-bottom:6px;font-size:15px}
+.exNotes button{margin-top:15px}
+.exBelow{margin-top:20px}
+.exHandoff{font-size:14px;gap:18px}
+.exHandoff a,.exCredit a{color:var(--green);font-weight:500;text-decoration:underline;text-decoration-color:#a7c4b7;text-underline-offset:4px}
+.exHandoff a:hover,.exCredit a:hover{text-decoration-color:currentColor}
+#ex-proof .exHeading svg{transform:rotate(-90deg)}
+.exProofGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-block:1px solid var(--exRule);margin:23px 0 25px;padding:26px 0}
+.exProofGrid article{display:flex;flex-direction:column;align-items:start;padding:0 clamp(17px,2.3vw,34px);gap:11px}
+.exProofGrid article:first-child{padding-left:0}
+.exProofGrid article:last-child{padding-right:0}
+.exProofGrid article+article{border-left:1px solid var(--exRule)}
+.exProofGrid h3{font-size:17px}
+.exFormula{font:italic 18px/1.6 var(--serif);color:var(--green2);margin-top:auto}
+.exBoundary{padding:24px 30px;border-left:3px solid #9f633a;border-radius:0 9px 9px 0;background:#f8f5ed}
+.exBoundary h3{font:600 21px/1.5 var(--serif);color:#70462b}
+.exBoundary p{max-width:65em;margin-top:8px}
+.exCredit{margin-top:23px}
+@media(max-width:970px){
+  .exIntro,.exBelow{align-items:flex-start;flex-direction:column;gap:13px}
+  .exInputs,.exRisk{padding:23px}
+  .exProofGrid article{padding:0 14px}
+  .exFormula{font-size:16px}
+}
+@media(max-width:800px){
+  .exLab,.exRead,.exProofGrid{grid-template-columns:minmax(0,1fr)}
+  .exInputs{border-right:0;border-bottom:1px solid var(--exRule)}
+  .exNotes{padding:18px 3px 0}
+  .exProofGrid{padding:0}
+  .exProofGrid article{padding:20px 0;gap:8px}
+  .exProofGrid article+article{border-top:1px solid var(--exRule);border-left:0}
+  .exFormula{font-size:18px}
+  .exSheet{font-size:16.5px}
+  .exChapter{margin-top:41px}
+  .exHeading{align-items:flex-start;flex-direction:column;gap:11px}
+  .exVersion{align-self:stretch}
+  .exVersion button{flex:1}
+}
+@media(max-width:520px){
+  .exIntro h1{font-size:clamp(25px,7.1vw,32px)}
+  .exIntro{margin-bottom:19px}
+  .exIntro p,.exIntroText{font-size:14px}
+  .exInputs,.exRisk{padding:19px}
+  .exPrice strong{font-size:46px}
+  .exPrice span{font-size:24px}
+  .exPrice small{font-size:12px}
+  .exBlend,.exBarLabels{font-size:13px}
+  .exTop h2{font-size:16px}
+  .exTop{gap:6px}
+  .exIndexes{justify-content:space-between;gap:4px;margin-top:10px;margin-bottom:14px}
+  .exIndexes button{font-size:13px;gap:4px;padding-inline:0}
+  .exIndexes button span{font-size:13px}
+  .exSheet,.exBoundary{padding:18px}
+  .exSheet h3{font-size:22px}
+  .exHandoff{gap:12px;justify-content:space-between;align-self:stretch}
+  .exHandoff a{font-size:13px}
+  .exHandoff .btn{font-size:13px}
+  .exNotice,.exSmall,.exBelow>p,.exCredit{font-size:12.5px}
+  .exRisk .exTrial{font-size:13px}
+  .exLegend{margin-bottom:9px}
+}
+@media(max-width:360px){
+  .exIndexes button span{display:none}
+  .exHeading h2{font-size:23px}
+  .exBarLabels{font-size:12px}
+  .exHandoff{flex-direction:column;align-items:stretch;text-align:center}
+}

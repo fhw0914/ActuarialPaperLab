@@ -33,7 +33,8 @@
 .caseList>.muted{margin-top:0;color:var(--muted);padding:14px 0;border-top:1px solid var(--line)}
 .jobLine{border-top:1px solid var(--line);padding:15px 2px}
 .jobLine>a{flex:1;min-width:0;overflow-wrap:anywhere}
-.jobLine h3{font-size:16px;margin-bottom:6px}
+.jobLine h3{font-size:16px;margin-bottom:6px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.55}
+.jobLine>a:focus-visible h3{-webkit-line-clamp:unset}
 .jobLine>a:hover h3{color:var(--green)}
 .jobLine small,.bodyCount,.readingTitle small{color:var(--muted);font-size:13px}
 .rmJob{color:#66766e}

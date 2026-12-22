@@ -2,6 +2,18 @@
 
 [网站首页](https://fhw0914.github.io/ActuarialPaperLab/) · [研究写作](https://fhw0914.github.io/ActuarialPaperLab/#research) · [模拟审稿](https://fhw0914.github.io/ActuarialPaperLab/#review) · [四刊文库](https://fhw0914.github.io/ActuarialPaperLab/#library)
 
+## V10.0 从写作到评阅，共用一套精算问题
+
+[对读英文初稿和修订稿](https://fhw0914.github.io/ActuarialPaperLab/#example) · [八节写作指引](https://fhw0914.github.io/ActuarialPaperLab/#research/outline) · [免费自查](https://fhw0914.github.io/ActuarialPaperLab/#review) · [本机模拟审稿](http://127.0.0.1:8773/#review)
+
+1. 在首页展开问题。四个模拟席位共用 **问题与贡献、模型与假设、推导与证明、证据与复现、表达与引用、反例与局限** 六项标准，每项有三个具体问题。写作和评改共用这些要求。各席可以从期刊读者的视角补充追问。这是本站的研究练习框架，各刊未参与制定。
+2. 从研究问题开始时，可按八节指引核对长稿。先查最近的研究、确定主张和证明范围，再写算例、边界、局限、摘要与引言。标题的更改由作者决定。示例用假设的车险数据演示信度定价，可以改动参数、比较两版英文论证，也可以把任一固定版本送入模拟审稿。试算和阅读示例不调用模型。
+3. 已有手稿可独立上传或粘贴。点击“检查稿件”即可在浏览器里按 18 个问题寻找原文线索、下载清单。关键词命中无法验证主张或证明。展开任何问题可以把它加入审稿重点。公开站点可把手稿带到本机，需在本机确认并发起模型审稿。更新代码后请重启 `ActuarialLab.command`。
+4. 每个选中的席位每轮各请求一次模型，重试另计。新报告可展开六项判断，逐行比较各席依据、待核实事项和不适用的项目，并定位具体意见。旧报告保留原格式。各项判断不换算为总分或录用概率。
+5. 在独立报告中点击“选择意见并改稿”，勾选能定位到原句的意见，再创建修订副本。原始送审稿和报告保留。原稿与送审文本一致时，副本会继承关联的研究记录。创建副本不调用模型，后续可手动编辑或确认清单后另行修订。
+
+界面的双栏入口与展开式问题清单参考 [StatsPaperEvo 首页](https://wanzhengyan.github.io/StatsPaperEvo/)，指定审稿重点、选择修改和版本对照参考其[工作台](https://wanzhengyan.github.io/StatsPaperEvo/app/)，交互算例参考其[教学演示](https://wanzhengyan.github.io/StatsPaperEvo/demo/)。精算问题、英文稿件和算例由本项目编写。
+
 ## V9.0 期刊长稿与作者年份引文
 
 [在本机研究写作](http://127.0.0.1:8773/#research) · [导入已有手稿](http://127.0.0.1:8773/#write) · [独立模拟审稿](http://127.0.0.1:8773/#review)
@@ -128,6 +140,8 @@ node scripts/numerical-test.mjs
 node scripts/frontier-test.mjs
 node scripts/evolution-test.mjs
 node scripts/panel-test.mjs
+node scripts/guide-test.mjs
+node scripts/example-test.mjs
 node scripts/pipeline-test.mjs
 node scripts/latex-test.mjs --compile
 python3 scripts/check_lab.py
@@ -207,4 +221,4 @@ node scripts/innovation-test.mjs
 node scripts/workspace-test.mjs
 ```
 
-流程参考 [StatsPaperEvo](https://wanzhengyan.github.io/StatsPaperEvo/)。图标使用 [Lucide](https://lucide.dev/) 并保留[许可说明](assets/LUCIDE-LICENSE.txt)。首页曲面和期刊封面为站内程序绘制的示意图。
+流程参考 [StatsPaperEvo](https://wanzhengyan.github.io/StatsPaperEvo/)。图标使用 [Lucide](https://lucide.dev/) 并保留[许可说明](assets/LUCIDE-LICENSE.txt)。首页示意图和期刊封面为站内程序绘制的示意图。

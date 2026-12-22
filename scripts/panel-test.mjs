@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
-import {parseReferee,reviewRound,pendingRound,panelMarkdown,responseChecklist,panelSummary,roundJournals,reviewPrompt,studyExcerpts,frozenExcerpts,scopeNote,MAX_FOCUS,MAX_PROMPT} from '../panel.js'
+import {criteria,reviewGuidance} from '../criteria.js'
+import {parseReferee,reviewRound,pendingRound,panelMarkdown,responseChecklist,panelSummary,roundJournals,reviewPrompt,
+  studyExcerpts,frozenExcerpts,scopeNote,checkLabels,MAX_FOCUS,MAX_PROMPT} from '../panel.js'
 const issue={section:'2',quote:'excerpt missing',severity:'minor',problem:'check the cap',fix:'explain its units'}
 const msg=(issues=[])=>JSON.stringify({decision:issues.length?'minor':'ready',summary:'session-only remark',issues})
 const paper='Some manuscript. A concrete quotation.'
@@ -56,6 +58,12 @@ const full={
   ]
 }
 const json=obj=>JSON.stringify({...full,...obj})
+const checks=criteria.map(({id},i)=>({
+  id,status:['sound','minor','major','uncertain','sound','na'][i],
+  note:['第 1 节明确费率适用哪项合同。','第 2 节的费用上限尚缺单位。','式 (2) 未说明边际导数可交换。',
+    '缺少与原基准同口径的费用表。','摘要列出适用的合同范围。','仅介绍历史定价沿革，没有可检验的边界命题。'][i]
+}))
+const rubricReply=(changes={})=>json({checks,...changes})
 function submission(journals,body=tex){
   const round={version:0,reviews:[],journals,focus:'检查费用与阈值',sha:'archived-version'}
   return {title:'费用与阈值',body,versions:[{body}],panel:[round]}
@@ -290,6 +298,99 @@ assert.equal(panelSummary(adjacentRound,tex).shared[0].refs.find(x=>x.journal===
 assert.match(panelMarkdown({versions:[{body:tex}],panel:[{...adjacentRound,version:0}]}),/NAAJ · 次要 1 · 以相邻原句定位/)
 console.log('V8 seat recovery, independent retries, cancelled requests, per-attempt usage, shared excerpts and comparison export passed.')
 
+// A V10 round applies the same author-facing checks to every seat, even the
+// editor's original four-seat layout with no explicit list or focus.
+{
+  assert.deepEqual(criteria.map(c=>c.id),['contribution','model','proof','evidence','writing','challenge'])
+  const parse=reply=>parseReferee(reply,tex,'IME',true,1)
+  for(const bad of [null,[],checks.slice(1),[...checks,checks[0]],[checks[1],...checks.slice(1)],
+    ...[{id:'extra'},{status:'accepted'},{status:'__proto__'},{note:' '},{note:42}].map(change=>
+      [{...checks[0],...change},...checks.slice(1)])]){
+    assert.throws(()=>parse(json({checks:bad})),/六维/)
+  }
+  assert.throws(()=>parse(json()),/六维/)
+  assert.throws(()=>parse(rubricReply({decision:'ready',issues:[]})),/六维/)
+  assert.deepEqual(parse(rubricReply({checks:[...checks].reverse()})).checks,checks)
+  assert.throws(()=>reviewPrompt('IME',tex,[],'',2),/审稿标准/)
+  assert.throws(()=>reviewPrompt(selected[0],boundary,[],first.focus,1),/未截断原稿/)
+  const editor={version:0,rubricVersion:1,reviews:[]}
+  const doc={title:'Editor',body:tex,versions:[{body:tex}],panel:[editor]}
+  const prompts=[]
+  await assert.rejects(reviewRound(doc,editor,[],async prompt=>{
+    prompts.push(prompt)
+    return prompts.length===2?json():rubricReply()
+  }),/六维/)
+  assert.deepEqual(editor.reviews.map(r=>r.journal),['ASTIN'])
+  assert.equal(pendingRound(doc),editor)
+  await reviewRound(doc,editor,[],async prompt=>{prompts.push(prompt);return rubricReply()})
+  assert.equal(prompts.length,5)
+  assert.equal(pendingRound(doc),null)
+  assert.equal(editor.reviews.length,4)
+  for(const p of prompts){
+    assert.ok(p.endsWith(tex)&&p.includes(reviewGuidance)&&p.includes('不得预测录用'))
+    assert.ok(!p.includes(checks[0].note)&&!p.includes(full.rationale))
+    assert.deepEqual(JSON.parse(p.split('\n').find(s=>s.startsWith('{"decision"'))).checks.map(c=>c.id),
+      criteria.map(c=>c.id))
+  }
+  assert.deepEqual(panelSummary(editor,tex).dimensions[0].cells.map(c=>c.journal),roundJournals({}))
+  const stale=submission(['IME'])
+  stale.panel[0].rubricVersion=1
+  await assert.rejects(reviewRound(stale,stale.panel[0],[],async()=>{
+    stale.versions[0].body='New manuscript'
+    return rubricReply()
+  }),/原稿发生变化/)
+  assert.equal(stale.panel[0].reviews.length,0)
+  const drift=submission(['NAAJ'])
+  drift.panel[0].rubricVersion=1
+  await assert.rejects(reviewRound(drift,drift.panel[0],[],async()=>{
+    delete drift.panel[0].rubricVersion
+    return rubricReply()
+  }),/标准发生变化/)
+  assert.equal(drift.panel[0].reviews.length,0)
+}
+{
+  const copy=submission(['SAJ','IME','NAAJ'])
+  const round=copy.panel[0]
+  round.rubricVersion=1
+  let count=0
+  const resume=(ask,only)=>reviewRound(copy,round,[],async p=>{
+    count++
+    assert.ok(p.endsWith(tex)&&p.includes(round.focus)&&p.includes(reviewGuidance))
+    assert.ok(!p.includes(checks[1].note))
+    return ask(p)
+  },()=>{},()=>{},{independent:true,only})
+  await resume(()=>count===1?json({checks:checks.slice(1)}):rubricReply())
+  assert.equal(count,3)
+  assert.deepEqual(round.attempts.map(a=>a.status),['invalid','done','done'])
+  assert.deepEqual(panelSummary(round,tex).dimensions[0].cells[0],{journal:'SAJ',status:null,note:null})
+  assert.match(panelMarkdown(copy),/\| 共用标准 \| SAJ \| IME \| NAAJ \|/)
+  assert.ok(panelMarkdown(copy).includes('| '+criteria[0].label+' | — | 依据充分 | 依据充分 |'))
+  await resume(()=>assert.fail('completed seat replayed'),'IME')
+  await resume(p=>{
+    assert.match(p,/Scandinavian Actuarial Journal/)
+    return rubricReply({checks:checks.map(c=>c.id==='contribution'?{...c,status:'uncertain',note:'需补充甲合同的基准。'}:c)})
+  },'SAJ')
+  assert.equal(count,4)
+  assert.equal(pendingRound(copy),null)
+  const md=panelMarkdown(copy)
+  assert.ok(md.includes('| '+criteria[0].label+' | 待核实 | 依据充分 | 依据充分 |'))
+  for(const c of checks)assert.ok(md.includes(c.note)&&md.includes(checkLabels[c.status]))
+  assert.match(responseChecklist(copy),/六维审查对照/)
+  assert.equal((md.match(/#### 六维审查依据/g)||[]).length,3)
+  // Keep a half-finished older submission on its original protocol.
+  const old=submission(['IME','SAJ'])
+  old.panel[0].reviews.push(parseReferee(json(),tex,'IME',true))
+  await reviewRound(old,old.panel[0],[],async p=>{
+    assert.ok(!p.includes(reviewGuidance)&&!p.includes('"checks"'))
+    return json()
+  })
+  assert.deepEqual(panelSummary(old.panel[0],tex).dimensions,[])
+  old.panel.push(round)
+  assert.doesNotMatch(panelMarkdown(old,0),/六维审查/)
+  assert.match(panelMarkdown(old,1),/六维审查对照/)
+}
+console.log('V10 common checks, legacy submissions, independent retries, editor rounds and comparison export passed.')
+
 // Only the paired original spans can cross the standalone submission boundary.
 const statement={page:3,quote:'For any feasible contract, loss is bounded.'}
 const argument={page:9,quote:'In the proof, one takes the limit from below.'}
@@ -331,7 +432,7 @@ const archive={get:id=>copies.get(id),list:()=>[...copies.values()],save(record)
 studio.referee=fn=>fn(async prompt=>{
   queries.push(prompt)
   if(queries.length===6)throw new Error('temporary outage')
-  return json()
+  return rubricReply()
 })
 const desk=refereeDesk({archive,docs:()=>drafts,toast:v=>messages.push(v),icon:()=>'',journalTag:k=>k,
   stamp:()=>'',esc:x=>String(x??''),navigate:(page,id)=>desk.render(id)})
@@ -393,6 +494,9 @@ for(const p of queries.slice(4)){
 const finalCopy=copies.get(submitted.id)
 assert.equal(finalCopy.status,'done')
 assert.equal(finalCopy.versions[0].body,tex)
+assert.equal(finalCopy.panel[0].rubricVersion,1)
+assert.ok(finalCopy.panel[0].reviews.every(r=>r.checks?.length===6))
+assert.ok(queries.every(p=>p.includes(reviewGuidance)))
 const md=panelMarkdown(finalCopy)
 for(const value of ['S2 · DOI '+doi,'定理 · 第 3 页','证明 · 第 9 页',statement.quote,argument.quote])
   assert.ok(md.includes(value),value)

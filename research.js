@@ -1,6 +1,7 @@
 import {insertSimulation,assertExperiment} from './numerical.js'
 import {proofNotice,substantiveSpan} from './theorem.js'
 import {typesetArticle} from './journal.js'
+import {reviewGuidance,writingGuidance} from './criteria.js'
 // All model I/O goes through ask(prompt). Source documents and model responses
 // are untrusted data. Nothing here reads a file or executes generated code.
 const LIMIT = 35000
@@ -396,6 +397,13 @@ export async function propose(topic, sources = [], ask) {
 }
 
 const reviewTask = researchRules + `
+Apply the six lenses below to the available text. Use the relevant Chinese label in each issue title.
+${reviewGuidance}
+Trace the introduction's promises to actual paragraphs and each disputed condition to its source, scope
+and proof step. A background citation establishes precedent only. Check whether the specific assertion
+has evidence. Separate a material change from a relabelled benchmark. Give the strongest competing
+explanation or counterexample and a check that would distinguish it. Keep small and adverse outcomes
+visible. Any title suggestion belongs in the advice only. The author decides whether to retitle.
 Conduct a section-by-section referee review in Chinese. Prioritise substantive objections, never acceptance
 probabilities. Consider abstract and scope, novelty against the provided evidence, contract mechanics and
 units, assumptions, identifiability and proof gaps, data leakage and exposure, uncertainty and sensitivity,
@@ -408,7 +416,21 @@ is missing across the manuscript from a missing section in a fragment. No more t
 manuscript, or 4 per fragment. Return ONLY valid JSON, with quotes and backslashes escaped.
 {"issues":[{"title":"评阅维度 · 具体问题","detail":"证据、影响与修改建议","quote":"verbatim manuscript span"}]}`
 
-const writingTask = researchRules + `
+const writingPrinciples = `
+Apply these checks silently. Keep the manuscript in English and omit editorial notes.
+${writingGuidance}
+Match the introduction's outline to actual paragraphs. Trace symbols to their definitions and
+conditions to their origin, justification and use. Distinguish background citations from evidence
+for a specific claim. Address the strongest alternative explanation or counterexample on equal terms.`
+
+const editingPrinciples = `
+Consider each selected item separately against the latest text and evidence. Apply only supported
+corrections and their necessary consequences. Defer unsupported or conflicting requests. Preserve the
+author's title verbatim even if a reviewer proposes another title. Retain adverse, null and small effects,
+counterexamples, uncertainty and material limitations when condensing or moving text. If a result is
+demonstrably wrong, correct the derivation and all dependent claims without hiding the failure.`
+
+const writingTask = researchRules + writingPrinciples + `
 Return only an English research manuscript in Markdown starting with # title. Use ## headings. No code
 fences, HTML, editorial messages, placeholders, model commentary or fabricated acknowledgements.
 Typeset math with $...$ inline or $$...$$ on separate lines. Use standard KaTeX-compatible notation.
@@ -431,14 +453,14 @@ and a conclusion with scope and limitations. Prove at least the benchmark if the
 open. Identify what further literature comparison is required before claiming novelty. Preserve any supplied
 bibliography. Do not include a revision checklist.`
 
-const reviseTask = writingTask + `
+const reviseTask = writingTask + editingPrinciples + `
 Revise the entire latest manuscript using only the selected review items and their necessary consequences.
 Retain all unaffected material, definitions, references and adverse results. Keep existing reference lists
-and inline citations verbatim. Preserve the title unless directly challenged. Reconcile notation, numbering
+and inline citations verbatim. Reconcile notation, numbering
 and cross-references after each change. Narrow an unsupported claim instead of fabricating results or a proof.
 Return the complete revised text, never just the changed passages or an explanation of edits.`
 
-const patchInstructions = `
+const patchInstructions = writingPrinciples + editingPrinciples + `
 The region between <!-- actuarial-simulation --> and <!-- /actuarial-simulation --> is immutable output of a local program. Never alter its table, parameters or caption. Discuss inconsistencies separately and do not invent replacement results.
 The chart is already drawn from the table at display and PDF export time. Never add a second version, a placeholder, SVG, HTML, image links or drawing instructions even if a reviewer asks to draw the chart.
 If partCount is 1, this is the entire manuscript. Otherwise this is one fragment of a long manuscript.
@@ -512,6 +534,17 @@ function manuscriptFrom(raw) {
   const first = text.search(/^#\s+\S/m)
   if (first < 0 || !text.slice(first).includes('\n')) throw new Error('模型未返回带标题的完整 Markdown 稿件。')
   return text.slice(first).trim()
+}
+
+// A suggested title is advisory. Preserve other valid edits even when the
+// model rewrites the first heading along with a paragraph.
+function retainTitle(original, result) {
+  const heading = /^\s*(#[ \t]+[^\r\n]+)/
+  const title = original.match(heading)?.[1]
+  if (!title) return result
+  if (!heading.test(result) || result.match(/^#[ \t]+/gm)?.length !== original.match(/^#[ \t]+/gm)?.length)
+    throw new Error('修订改变了题名结构，原稿保持不变。')
+  return result.replace(heading, (line, revised) => line.slice(0, -revised.length) + title)
 }
 
 const referencesHeading = /^#{1,6}[ \t]+(?:\d+[. \t]+)?(?:references|bibliography|参考文献)[ \t]*$/im
@@ -600,7 +633,7 @@ export async function writePaper({mode,topic = '',journal = 'IME',sources = [],t
     }
   }
   if (mode === 'review') return issues
-  const result = revised.join('')
+  const result = mode === 'revise' ? retainTitle(text,revised.join('')) : revised.join('')
   if(mode==='revise')assertExperiment(text,result)
   if (mode === 'revise' && result.trim() === text.trim()) throw new Error('没有得到有依据的修改，原稿保持不变。')
   if (protectedArticle) preserveArticle(text,result,journalArticle)
@@ -828,7 +861,7 @@ export async function assess(topic, sources = [], nearby = [], ask, prior=null) 
   return result
 }
 
-const sectionRules = researchRules + `
+const sectionRules = researchRules + writingPrinciples + `
 Write ONLY the requested parts of one English actuarial research manuscript. No code fences, no HTML,
 no editorial notes, no reference list. Respect the exact level-two headings in the requested order.
 Use a neutral scholarly voice and concise paragraphs. Explain mechanisms and avoid generic claims.

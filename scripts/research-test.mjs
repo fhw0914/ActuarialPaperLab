@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {readPaper, propose, writePaper, assess, manuscript} from '../research.js'
+import {reviewGuidance,writingGuidance} from '../criteria.js'
 
 // Every response is synthetic. No model, network, filesystem or user data.
 const paper = {title:'Synthetic contract', doi:'10.1234/mock', authors:['A. Example'], date:'2020', journal:'IME'}
@@ -58,6 +59,7 @@ const params = {mode:'draft', topic:'Limit the loss', journal:'IME', sources}
 const markdown = '# Working title\n\n## Abstract\n\nFix the contract [S1:E1].'
 const draft = await writePaper(params,async prompt => {
   assert.equal(input(prompt).mode,'draft')
+  assert.ok(prompt.includes(writingGuidance))
   return '```markdown\n' + markdown + '\n```'
 })
 assert.ok(draft.includes('[S1, p. 1, ¶2]'))
@@ -90,15 +92,22 @@ await propose('portfolio risk',large,async prompt => {
   return answer({ideas:[mockPlan]})
 })
 const issue = {title:'风险范围',detail:'给出限额。',quote:'Fix the contract'}
-const reviewed = await writePaper({...params,mode:'review',text:draft},async () => answer({issues:[
-  issue, {...issue,quote:'invented'}, {...issue,quote:''}
-]}))
+const reviewed = await writePaper({...params,mode:'review',text:draft},async prompt => {
+  assert.ok(prompt.includes(reviewGuidance))
+  assert.match(prompt,/background citation establishes precedent only/)
+  return answer({issues:[issue, {...issue,quote:'invented'}, {...issue,quote:''}]})
+})
 assert.deepEqual(reviewed[0],{...issue,found:false})
 assert.ok(reviewed.every(i => !i.quote || draft.includes(i.quote)))
 const revised = await writePaper({...params,mode:'revise',text:draft,selected:[issue]},async prompt => {
   assert.deepEqual(input(prompt).selected,[issue])
-  return draft.replace('Fix the contract','Fix the contract limit')
+  assert.ok(prompt.includes(writingGuidance))
+  assert.match(prompt,/Retain adverse, null and small effects/)
+  return draft.replace('Working title','Suggested title').replace('Fix the contract','Fix the contract limit')
 })
+assert.ok(revised.startsWith('# Working title\n'))
+await assert.rejects(writePaper({...params,mode:'revise',text:draft,selected:[issue]},
+  async()=>draft.replace('Working title','Suggested title')),/原稿保持不变/)
 assert.ok(revised.includes('Fix the contract limit'))
 assert.equal(revised.split(paper.doi).length,2)
 await assert.rejects(writePaper({...params,mode:'revise',text:'no matching quote',selected:[issue]},async () => assert.fail()),/原句/)
@@ -115,6 +124,7 @@ assert.equal(seen,long)
 assert.equal(longReview[0].quote,'Tail only.')
 const modified = await writePaper({mode:'revise',text:long,selected:longReview},async prompt => {
   const {text} = input(prompt)
+  assert.ok(prompt.includes(writingGuidance))
   return answer({edits:text.includes('Tail only.') ? [{before:'Tail only.',after:'Final sentence.'}] : []})
 })
 assert.equal(modified,long.replace('Tail only.','Final sentence.'))
@@ -270,6 +280,7 @@ const sections = {
 const stages = [], status = []
 const article = await manuscript(config,async prompt => {
   const data = input(prompt)
+  assert.ok(prompt.includes(writingGuidance))
   stages.push(data.stage)
   if (data.stage !== 'core') assert.ok(data.core.includes('Proof.'))
   if (data.stage === 'opening') assert.ok(data.application.includes('Conclusion'))
@@ -403,6 +414,8 @@ for (const mode of ['review','revise']) {
   },async prompt=>{
     assert.ok(prompt.length<=85000)
     assert.match(prompt,/author–year citations/)
+    assert.ok(prompt.includes(writingGuidance))
+    assert.match(prompt,/author's title verbatim/)
     assert.doesNotMatch(prompt,/use its exact locator token/)
     const data=JSON.parse(prompt.split('\nINPUT_JSON\n')[1])
     return answer({edits:data.text.includes(before)?[{before,after}]:[]})

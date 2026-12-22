@@ -1,14 +1,15 @@
 import {lenses,verdicts,reviewRound,reviewPrompt,panelMarkdown,responseChecklist,roundJournals,panelSummary,overlapNote,usageNote,studyExcerpts,frozenExcerpts,scopeNote,MAX_FOCUS,MAX_PROMPT} from './panel.js'
 import {journals,fmt} from './library.js'
 import {localURL,studio} from './studio.js'
-import {review as scan} from './engine.js'
+import {criteria} from './criteria.js'
+import {rubricList,matrix,selfCheck,checklistText,revisionIssues} from './guide.js'
 
 const $=s=>document.querySelector(s)
 const names=Object.keys(lenses)
 const fresh=()=>({body:'',source:'',focus:'',journals:[...names],warning:'',offered:[],attach:false})
 const missingPagesWarning=pages=>pages.length?'原 PDF 第 '+pages.join('、')+' 页未提取到文字。请检查是否缺失内容，必要时先做 OCR。未提供的内容无法评阅。':''
 const max=300000
-export function refereeDesk({esc:e,icon,journalTag,docs,toast,download,pop,archive,navigate,sample,stamp}){
+export function refereeDesk({esc:e,icon,journalTag,docs,toast,download,pop,archive,navigate,sample,stamp,createCopy,exampleText}){
   const b=(act,label,cls='btn sm')=>`<button type="button" class="${cls}" data-referee="${e(act)}">${label}</button>`
   let form=fresh(),reading=false,running='',selected='',activeRecord=null,cancelled=false
   let overview=null,reviewing=''
@@ -25,7 +26,7 @@ export function refereeDesk({esc:e,icon,journalTag,docs,toast,download,pop,archi
   const complete=r=>r.panel[0].reviews.length===roundJournals(r.panel[0]).length
   const reportLink=r=>'#review/'+encodeURIComponent(r.id)
   const buttonName=()=>studio.local?'生成模拟审稿报告':'带到本机模拟审稿'
-  const countNotice=()=>`已选 ${form.journals.length} 个视角 · ${form.journals.length} 次独立请求${form.attach?' · 每席附 '+form.offered.length+' 组摘录':''}`
+  const countNotice=()=>`${form.journals.length} 个席位 · 每席核对 6 个维度 · 共 ${form.journals.length} 次请求${form.attach?' · 每席附 '+form.offered.length+' 组摘录':''}`
   const reviewInfo=(r)=>`${r.panel[0].reviews.length} / ${roundJournals(r.panel[0]).length} 份意见 · ${stamp(r.updated)}`
   function list(all=false){
     const records=archive.list()
@@ -85,28 +86,33 @@ export function refereeDesk({esc:e,icon,journalTag,docs,toast,download,pop,archi
     form.attach=false
     const choices=docs().filter(d=>d.body?.trim()).sort((a,b)=>b.time-a.time)
     return `<div class="wrap inner taskPage reviewPage">
-      <div class="line pageHead"><div><h1>模拟审稿</h1><p>提供一篇已有手稿，选择期刊视角，获取可逐条核对的中文意见。原文保持不变。</p></div>${studio.badge()}</div>
+      <div class="line pageHead"><div><h1>模拟审稿</h1><p>用同一套标准读稿，再对照各刊的补充意见。送审原文单独保存。</p></div>${studio.badge()}</div>
       <div class="readLayout">
         <section class="panel manuscriptBox">
-          <div class="line"><h2>论文原稿</h2><div class="actions">${b('sample','载入示例','textLink')}${b('clear','清空','plain')}</div></div>
+          <div class="line"><h2><span class="sectionIndex">01</span>论文原稿</h2><div class="actions">${b('sample','载入示例','textLink')}${b('clear','清空','plain')}</div></div>
           <input type="file" id="reviewFile" accept=".pdf,.md,.txt,.tex" hidden>
           <button id="dropReview" data-referee="upload" class="dropReview" type="button">
             ${icon('file-up',26)}<span><strong>选择文件或拖到这里</strong><small>PDF、LaTeX、Markdown 或 TXT · 最大 15 MB</small></span>
           </button>
           ${choices.length?`<select id="reviewChoice" aria-label="从我的稿件选择"><option value="">从我的稿件选择…</option>${choices.map(d=>`<option value="${e(d.id)}">${e(d.title)}</option>`).join('')}</select>`:''}
+          <div class="selfStart"><div><strong>投稿前自查</strong><p class="muted">按 18 个问题查找原文线索。仅在浏览器运行，免费。</p></div>
+            ${b('scan',icon('file-search',17)+' 检查稿件','btn sm')}</div>
           <div class="line bodyCount"><label for="reviewBody" id="reviewSource">${e(form.source||'或直接粘贴正文')}</label><span id="reviewSize">${fmt(form.body.length)} 字符</span></div>
           <textarea id="reviewBody" spellcheck="false" placeholder="在此粘贴手稿。导入 PDF 后，请先核对公式、表格和分栏顺序。">${e(form.body)}</textarea>
           <p class="muted" id="loadNotice" role="status">${e(form.warning)}</p>
         </section>
-        <aside class="panel reviewSettings"><div class="line"><h2>审稿视角</h2>${b('all','全选四刊','textLink')}</div>
-          <p class="muted">可选一个或多个期刊。各席独立阅读同一份原稿，可对照决定、问题和共同引用的原文。个别席位失败时，其余席位继续。</p>
+        <aside class="panel reviewSettings">
+          <h2><span class="sectionIndex">02</span>共用评审标准</h2>
+          <p class="muted">每席都要给出六项判断及依据。展开问题，可加入全体评审的关注重点。</p>
+          ${rubricList(true)}
+          <div class="line journalPicker"><h2><span class="sectionIndex">03</span>独立审稿席位</h2>${b('all','全选四刊','textLink')}</div>
+          <p class="muted">每席独立读同一份稿件。下列方向用于补充追问，均为工作台模拟。</p>
           <div class="seatSelect">${names.map(k=>`<label title="${e(journals[k].name)}"><input type="checkbox" data-seat="${k}" ${form.journals.includes(k)?'checked':''}>${journalTag(k)} <span>${lenses[k]}</span></label>`).join('')}</div>
           <label for="reviewFocus">特别关注 <small>选填</small></label>
           <textarea id="reviewFocus" rows="3" maxlength="${MAX_FOCUS}" placeholder="例如，检验定理 2 的条件是否充分，给出可能的反例。">${e(form.focus)}</textarea>
           <div id="reviewOffer">${offer()}</div>
           <div class="readSummary" id="reviewCount">${countNotice()}</div>
           ${b('run',buttonName()+' '+icon('arrow-right',17),'btn primary runReview')}
-          ${b('scan','仅做本地结构检查','plain quickScan')}
           <p class="muted">每份完整请求最多 ${fmt(MAX_PROMPT)} 字符，包含指令及全部送审材料。${studio.local?'点击生成后，送审原稿、审稿重点及勾选的附件会发给 OpenAI，使用本机 ChatGPT 额度。送审副本和意见独立保存在此浏览器。删除原稿不会清除报告。':'启动 ActuarialLab.command 后，可把手稿送到本机窗口，核对内容后再启动 ChatGPT 审稿。结构检查无需模型。'}</p>
         </aside>
       </div>
@@ -163,6 +169,7 @@ export function refereeDesk({esc:e,icon,journalTag,docs,toast,download,pop,archi
         <tbody>${seats.map(row).join('')}</tbody>
       </table>
       <p class="muted">点击问题数量查看意见，点击定位数量逐处核对原文。各席使用同一模型服务，判断不代表期刊决定。${!hasAttempts&&seats.some(s=>s.report)?'这份历史报告未记录各席的耗时和用量。':''}</p>
+      ${matrix(overview.dimensions)}
       ${hasAttempts?`<details id="reviewMeter" class="reviewDetails">
         <summary>各席请求记录 · 含补评</summary>
         <p class="muted">${usageNote} 报告无效表示返回的结构或决定未通过检查。</p>
@@ -175,6 +182,7 @@ export function refereeDesk({esc:e,icon,journalTag,docs,toast,download,pop,archi
       </div>`:''}
     </section>`
   }
+  const verifiedCount=r=>revisionIssues(r).length
   function results(r){
     const round=r.panel[0]
     overview=panelSummary(round,r.versions[round.version].body)
@@ -194,7 +202,8 @@ export function refereeDesk({esc:e,icon,journalTag,docs,toast,download,pop,archi
       ${comparison(busy)}
       ${!busy&&overview.total?`<div class="line panel responseDownload"><div><strong>逐条回复清单 · ${overview.total} 项</strong>
         <p class="muted">先列主要问题，再按原稿位置排列。可在下载文件中填写处理决定、修改位置和作者回复。</p></div>
-        ${b('checklist',icon('download',16)+' 下载回复清单','btn sm')}</div>`:''}
+        <div class="actions">${b('checklist',icon('download',16)+' 下载回复清单','btn sm')}
+        ${verifiedCount(r)&&createCopy?b('prepareCopy','选择意见并改稿 '+icon('arrow-right',15),'btn primary sm'):''}</div></div>`:''}
       ${!current?'':`<div class="readLayout readResults"><aside class="readerList">
         ${seats.map(({journal:k,report:j,state})=>{
           return `<button data-referee="seat:${k}" aria-pressed="${k===selected}" ${j?'':'disabled'}>
@@ -204,6 +213,11 @@ export function refereeDesk({esc:e,icon,journalTag,docs,toast,download,pop,archi
       </aside><section class="panel readerCard" id="reviewDetail" tabindex="-1">${seatCard(current)}</section></div>`}`
   }
   function render(id){
+    if(exampleText&&['example=draft','example=revision'].includes(id)){
+      const kind=id.slice(8)
+      form={...fresh(),body:exampleText(kind),source:'信度定价示例 · '+(kind==='draft'?'初稿':'修订稿')}
+      id=''
+    }
     if(id?.startsWith('from=')){applyDoc(id.slice(5));id=''}
     activeRecord=id&&archive.get(id)
     selected='';overview=null
@@ -231,14 +245,14 @@ export function refereeDesk({esc:e,icon,journalTag,docs,toast,download,pop,archi
       if(top<0&&$('#reviewDetail'))window.scrollBy(0,$('#reviewDetail').getBoundingClientRect().top-top)
     }
   }
-  function update(){
+  function update(clearScan=true){
     if(!$('#reviewSize'))return
     $('#reviewSize').textContent=fmt(form.body.length)+' 字符'
     $('#reviewSource').textContent=form.source||'或直接粘贴正文'
     $('#reviewCount').textContent=countNotice()
-    $('#reviewScan').innerHTML=''
+    if(clearScan)$('#reviewScan').innerHTML=''
     for(const x of document.querySelectorAll('[data-seat]'))x.checked=form.journals.includes(x.dataset.seat)
-    $('.runReview').disabled=reading||!form.journals.length
+    if($('.runReview'))$('.runReview').disabled=reading||!form.journals.length
   }
   function load(value,source,warning='',docId=null){
     generation++;reading=false;cancelTransfer()
@@ -269,11 +283,18 @@ export function refereeDesk({esc:e,icon,journalTag,docs,toast,download,pop,archi
     finally{if(ticket===generation){reading=false;update()}}
   }
   function quickScan(){
-    const rows=scan(form.body,form.journals[0]||'IME')
     const box=$('#reviewScan')
-    box.innerHTML=`<div class="panel"><h2>本地结构检查</h2><p class="muted">仅按文本特征查找论文要素，不判断数学正确性或给出期刊决定。</p>
-      ${rows.map(x=>`<details><summary>${x.found?'找到线索':'请核实'} · ${e(x.title)}</summary><p>${e(x.detail)}</p>${x.quote?'<blockquote>'+e(x.quote)+'</blockquote>':''}</details>`).join('')}</div>`
+    box.innerHTML=selfCheck(form.body)
     box.scrollIntoView({block:'start'})
+  }
+  function proposeCopy(r){
+    const rows=revisionIssues(r)
+    if(!rows.length)return toast('尚无能定位到原文的意见。')
+    pop('选择修订意见',`<p>只列出已定位到送审原文的意见。勾选后创建可编辑副本，不改原稿，也不会立即调用模型。</p>
+      <div class="copyChoices">${rows.map((issue,i)=>`<label>
+        <input type="checkbox" data-suggestion="${i}"><span><strong>${e(issue.title)}</strong>
+        <blockquote>${e(issue.quote)}</blockquote>${e(issue.detail)}</span></label>`).join('')}</div>
+      <div class="actions">${b('copyDraft','创建修订副本','btn primary')}${b('dismiss','返回报告')}</div>`,true)
   }
   async function execute(r,initial,only){
     if(running||studio.busy)return toast('另一个任务正在执行。')
@@ -438,10 +459,29 @@ export function refereeDesk({esc:e,icon,journalTag,docs,toast,download,pop,archi
       }finally{removing.delete(value)}
       return
     }
+    if(action==='prepareCopy'&&r&&createCopy&&running!==r.id)return proposeCopy(r)
+    if(action==='copyDraft'&&r&&createCopy&&running!==r.id){
+      const rows=revisionIssues(r)
+      const choices=[...document.querySelectorAll('#modal [data-suggestion]:checked')].map(x=>rows[+x.dataset.suggestion]).filter(Boolean)
+      if(!choices.length)return toast('请勾选至少一条意见。')
+      return createCopy(r,choices)
+    }
+    if(action==='toReview')return jump('#reviewFocus')
+    if(action==='saveScan'&&form.body.trim())return download('投稿前自查.md',checklistText(form.body))
+    if(action==='addFocus'){
+      const question=criteria[+value]?.items[+index]?.question
+      if(!question)return
+      if(form.focus.includes(question))return toast('已在审稿重点中。')
+      const next=[form.focus.trim(),question].filter(Boolean).join('\n')
+      if(next.length>MAX_FOCUS)return toast('已达到重点字数上限，请先精简。')
+      cancelTransfer()
+      $('#reviewFocus').value=form.focus=next
+      return toast('已加入审稿重点，所有席位都会看到。')
+    }
     if(action==='upload')return $('#reviewFile').click()
     if(action==='sample')return load(sample,'示例手稿')
     if(action==='clear'){load('','');$('#loadNotice').textContent='';$('#reviewBody').focus();return}
-    if(action==='all'){cancelTransfer();form.journals=[...names];return update()}
+    if(action==='all'){cancelTransfer();form.journals=[...names];return update(false)}
     if(action==='stop'&&r?.id===running){
       cancelled=true
       if(ownsTask&&studio.busy)studio.interrupt()
@@ -483,13 +523,13 @@ export function refereeDesk({esc:e,icon,journalTag,docs,toast,download,pop,archi
       attachments.theoremExcerpts=structuredClone(form.offered)
     }
     const material=extras({warning:form.warning,...attachments})
-    for(const journal of roundJournals(form))reviewPrompt(journal,form.body,material,form.focus)
+    for(const journal of roundJournals(form))reviewPrompt(journal,form.body,material,form.focus,1)
     if(!studio.local)return sendLocal()
     if(!studio.online)return studio.info()
     const body=form.body
     const title=body.trim().split(/\n/).find(x=>x.trim()).replace(/^#+\s*/,'').slice(0,135)||form.source
     const record={id:crypto.randomUUID(),docId:form.docId||null,title,time:Date.now(),tokens:0,status:'pending',warning:form.warning,...attachments,
-      versions:[{body,label:'送审原文'}],panel:[{version:0,journals:[...form.journals],focus:form.focus.trim(),reviews:[]}]}
+      versions:[{body,label:'送审原文'}],panel:[{version:0,rubricVersion:1,journals:[...form.journals],focus:form.focus.trim(),reviews:[]}]}
     cancelTransfer()
     const initial=archive.save(record)
     form=fresh()
@@ -509,7 +549,7 @@ export function refereeDesk({esc:e,icon,journalTag,docs,toast,download,pop,archi
     }
     if(t.id==='reviewFocus'){form.focus=t.value}
     if(t.dataset.seat){
-      form.journals=names.filter(k=>$('[data-seat="'+k+'"]').checked);update()
+      form.journals=names.filter(k=>$('[data-seat="'+k+'"]').checked);update(false)
     }
   })
   document.addEventListener('change',({target:t})=>{

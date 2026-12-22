@@ -1,3 +1,4 @@
+import {writingPlan} from './guide.js'
 import {previewBlock,simulationBlock} from './numerical.js'
 import {starter} from './starter.js'
 import {innovationReport as exportAssessment,accountForCall,usageRows} from './workspace.js'
@@ -552,6 +553,7 @@ export function autopilot(ui){
       <div id="topicPreview"></div>
       <section class="flowIdle"><div class="line"><h2>研究流程</h2><a href="#research/manual" class="textLink">手动补充全文 ${icon('arrow-right',15)}</a></div>
         ${tracks()}<p>优先检索精算四刊并扩查相关学科。在至少两篇全文中对比研究条件与证明，再判断是重复、有限扩展还是有实质增量的候选结论。证据不足时保留报告，暂缓写作。</p></section>
+      ${writingPlan()}
       ${projects()}${examplesNav()}</div>`
   }
   document.addEventListener('toggle',event=>{
