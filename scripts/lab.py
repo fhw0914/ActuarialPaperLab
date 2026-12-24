@@ -30,6 +30,7 @@ CASE4 = ROOT / '.local' / 'v4-example.json'
 HOST, PORT = '127.0.0.1', 8773
 ORIGIN = f'http://{HOST}:{PORT}'
 ASSETS = {'index.html', 'assets/mark.svg', 'data/papers.json', 'data/open_access.json',
+          'survey.js', 'survey-writing.js', 'journey.js', 'journey.css',
           'topic-reading.js', 'topic-sources.js', 'topic-flow.js', 'topic-ranking.js',
           'topic-cycle.js', 'topic-trail.js', 'topic-trail.css', 'topic-innovation.js', 'topic-pension-example.js',
           'topic-report.js', 'topic-report.css', 'topic-ranked-example.js',
@@ -157,7 +158,7 @@ class Lab(BaseHTTPRequestHandler):
         if path=='/lab/status':
             if not self.same() or self.headers.get('X-Lab-Client')!='studio':
                 return self.send_data(403,{})
-            return self.send_data(200,{'app':'ActuarialLab','version':14,'session':TOKEN,
+            return self.send_data(200,{'app':'ActuarialLab','version':15,'session':TOKEN,
                                        'example':EXAMPLE.is_file(), 'case':CASE.is_file(), 'case4':CASE4.is_file(), 'case5':CASE5.is_file(), 'case6':CASE6.is_file(), 'case11':CASE11.is_file(), 'ready':connected()})
         name='index.html' if path=='/' else path[1:]
         if name not in ASSETS or not (ROOT/name).is_file():
@@ -214,6 +215,14 @@ class Lab(BaseHTTPRequestHandler):
             if self.path=='/lab/literature':
                 from literature import literature
                 return self.send_data(200,literature(obj.get('terms'),obj.get('dois')))
+            if self.path=='/lab/survey-index':
+                if obj:
+                    return self.send_data(400,{})
+                from survey import survey_index
+                return self.send_data(200,survey_index())
+            if self.path=='/lab/survey':
+                from survey import survey
+                return self.send_data(200,survey(obj.get('terms',[]),obj.get('dois',[])))
             if self.path=='/lab/scenarios':
                 from experiment import catalog
                 return self.send_data(200,catalog())

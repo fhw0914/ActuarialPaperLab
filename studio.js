@@ -1,9 +1,10 @@
 import {register} from './frontier.js'
 import {topicDesk} from './topics.js'
+import {journeyDesk} from './journey.js'
 import {autopilot} from './autopilot.js'
 import {readPages} from './import.js'
 import {readPaper,propose,writePaper} from './research.js'
-import {search,fmt,doiLink,journals} from './library.js'
+import {search,fmt,doiLink,journals,indexPapers} from './library.js'
 export const localURL='http://127.0.0.1:8773'
 const isMacLab=location.origin===localURL
 const usageURL='https://chatgpt.com/codex/settings/usage'
@@ -11,7 +12,7 @@ const authHelp='https://help.openai.com/en/articles/11369540-using-codex-with-yo
 let session='',ready=false,example=false,caseReady=false,case4=false,case5=false,case6=false,case11=false,oa={},shelf=new Map(),papers=[],catalog,ui,db
 let query='',journal='',onlyOA=true,shown=7,chosen=[],seed='',proposals=[],paperSet=[],view='catalog',selection=''
 let stats={calls:0,inputs:0,outputs:0,cached:0,unknown:0}
-let active=null,flow,topics
+let active=null,flow,topics,journey
 const $=s=>document.querySelector(s)
 const txt=t=>String(t??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const b=(act,label,cls='btn sm')=>`<button type="button" data-lab="${txt(act)}" class="${cls}">${label}</button>`
@@ -67,6 +68,24 @@ async function connect(){
     if(status.app!=='ActuarialLab')return
     session=status.session;ready=status.ready;example=!!status.example;caseReady=!!status.case;case4=!!status.case4;case5=!!status.case5;case6=!!status.case6;case11=!!status.case11
   }catch{}
+}
+async function loadSurveyIndex(){
+  if(!isMacLab||!session)return
+  // Bibliographic metadata only. Loading a page never starts an online
+  // refresh, an abstract scan or a model call.
+  const {papers:rows}=await post('survey-index',{})
+  const ids=new Map(papers.map(p=>[p.doi,p]))
+  for(const p of indexPapers(rows)){
+    if(!Object.hasOwn(journals,p.journal)||!p.doi||!/^\d{4}-\d{2}/.test(p.date))continue
+    const old=ids.get(p.doi)
+    if(old)old.hasAbstract=!!p.hasAbstract
+    else{
+      ids.set(p.doi,p)
+      papers.push(p)
+      catalog.set(p.doi,p)
+    }
+  }
+  papers.sort((a,b)=>b.date.localeCompare(a.date))
 }
 async function post(route,body,signal){
   const res=await fetch('/lab/'+route,{method:'POST',headers:{'Content-Type':'application/json','X-Lab-Session':session},redirect:'error',body:JSON.stringify(body),signal}).catch(e=>{throw new Error(e.name==='AbortError'?'已停止当前任务。':'本机服务中断，请重启 ActuarialLab.command。')})
@@ -144,13 +163,15 @@ function badge(){
   return b('usage',`<i class="lamp ${ready?'lit':''}"></i>${stateText()}${isMacLab?' · <span class="labCount">'+count()+'</span> tokens':''}`,'labBadge')
 }
 function render(arg){
-  if(!arg||arg==='outline'||arg.startsWith('topic=')||arg.startsWith('project='))return flow.render(arg)
+  if(!arg)return journey.render()
+  if(arg==='advanced')return flow.render('')
+  if(arg==='outline'||arg.startsWith('topic=')||arg.startsWith('project='))return flow.render(arg)
   if(arg&&catalog.has(arg)){
     query=arg;onlyOA=false;view='catalog';journal=''
     if(isMacLab&&!chosen.includes(arg)&&chosen.length<6){chosen.push(arg);persist()}
   }
   return `<div class="wrap inner studio"><div class="line pageHead"><div><h1>手动研究</h1><p>自行选择论文，精读全文，依据逐页证据提出问题，撰写英文稿。</p></div>${badge()}</div>
-  <div class="flowTabs"><a href="#research">自动研究</a><b>手动研究</b></div>
+  <div class="flowTabs"><a href="#ideas">通读选题</a><a href="#research/advanced">自动精读</a><b>手动研究</b></div>
   ${!isMacLab?`<section class="localIntro"><div><h3>使用你的 ChatGPT 账号</h3>${localIntro(arg)}</div></section>`:!ready?`<div class="tip">未检测到 ChatGPT 登录。请在本机 Codex 登录后 ${b('check','重新检测','textLink')}。</div>`:''}
   <div class="labSteps">${['收集全文','逐页精读','理论选题','写作与评改'].map((s,i)=>`<span><b>0${i+1}</b> ${s}</span>`).join('')}</div>
   <div class="columns"><div class="panel researchList">
@@ -384,7 +405,7 @@ export async function manuscript({mode,topic,journal,papers,text,selected},note=
 const examplePage=(i,j,pension=false)=>post(pension===true?'case14':'case13',{i,j})
 export const studio={
   examplePage,
-  projects:all=>flow.projects(all),
+  projects:all=>journey.list(all)+flow.projects(all),
   referee:(fn,meter)=>processTask('模拟审稿',ask=>fn(ask('review')),true,meter),
   panel:fn=>{
     let last=null
@@ -396,7 +417,8 @@ export const studio={
   extracts:dois=>evidenceSources(dois).map(({paper,reading})=>({doi:paper.doi,title:paper.title,
     extracts:reading.evidence.map(({quote,page})=>({quote,page}))})),
   get online(){return ready},
-  ideas:arg=>topics.render(arg),
+  ideas:arg=>['deep','ranking','pension','example'].includes(arg)||/(&|^)(limit|batch)=/.test(arg)
+    ?topics.render(arg==='deep'?'':arg):journey.render(arg),
   study:x=>flow.study(x),
   clearStudy:id=>flow.forget(id),
   bundle:result=>post('reproduce',{result}),
@@ -419,6 +441,7 @@ export const studio={
       connect(),
       isMacLab?openShelf().catch(()=>{}):null
     ])
+    await loadSurveyIndex().catch(()=>{})
     if(isMacLab)try{
       register(ui.knownExternal(),catalog,oa)
       const state=JSON.parse(localStorage.getItem('apl-research-state')||'{}')
@@ -432,8 +455,16 @@ export const studio={
       register:rows=>register(rows,catalog,oa),attach,evidence:showEvidence,
       examplePage,
       badge,info,example,caseReady,case4,case5,case6,case11,stop,update,retrieve,busy:()=>!!active,process:processTask}
-    flow=autopilot(shared)
-    topics=topicDesk(shared)
+    const archive=ui.projects
+    // Keep existing workspaces intact. Each view can only reopen its own records.
+    const subset=kind=>{
+      const accepts=r=>!!r&&(r.kind==='survey')===kind
+      return {...archive,list:()=>archive.list().filter(accepts),
+        get:id=>{const r=archive.get(id);return accepts(r)?r:undefined}}
+    }
+    flow=autopilot({...shared,projects:subset(false)})
+    journey=journeyDesk({...shared,projects:subset(true),survey:(terms,dois,signal)=>post('survey',{terms,dois},signal)})
+    topics=topicDesk({...shared,openChoice:journey.openChoice})
     document.addEventListener('click',e=>{
       const target=e.target.closest('[data-lab]')
       if(!target)return

@@ -139,8 +139,9 @@ export function topicDesk(ui){
       <label for="topicBrief">准备带入研究写作的问题 · 可修改</label>
       <textarea id="topicBrief" rows="4" maxlength="600">${e(brief)}</textarea>
       ${ids.length?`<details><summary>优先对照 ${ids.length} 篇论文 · 可在下一步取消勾选</summary><ol>${ids.map(d=>`<li>${e(lookup.get(d).title)}</li>`).join('')}</ol></details>`:''}
-      <div class="line"><small>下一步仅填写研究设置，默认先核查创新性。由你决定何时写稿。<br>刷新前可导出比较表，保留本次选择。</small>
-      ${button('continue','确认方向，进入研究写作 '+icon('arrow-right',16),'btn primary')}</div></section>`
+      <div class="line"><small>由你决定何时写稿。可先导出比较表，保留本次选择。</small>
+      <div class="actions">${button('continue','继续精读查新','btn')}
+      ${local&&ui.openChoice&&!result.stale?button('direct','按此方向写作 '+icon('arrow-right',16),'btn primary'):''}</div></div></section>`
   }
   function card(item,i){
     const on=i===picked
@@ -195,7 +196,7 @@ export function topicDesk(ui){
   }
   function body(){
     const status=pending?`<div class="line topicWait"><p class="flowMessage inProgress" role="status">${e(pending.message)}</p>${button('stop','停止','btn sm')}</div>`:''
-    const head=`<div class="line pageHead"><div><h1>选题探索</h1><p>精读四刊，逐轮检验理论创新、研究难度与发表潜力。最后由你选题。</p></div>${ui.badge()}</div>`
+    const head=`<div class="line pageHead"><div><h1>全文精读与选题</h1><p>逐轮评估创新、难度与发表潜力。<a class="textLink" href="#ideas">只需通读摘要？去选题与写作</a></p></div>${ui.badge()}</div>`
     if(pending?.full)return head+readingProgress(pending)
     return head+`${status}${error?`<p class="topicError" role="alert">${e(error)}</p>`:''}
       <div ${pending?'inert':''}>${editing?editor():board()}</div>`
@@ -474,6 +475,9 @@ export function topicDesk(ui){
           picked=key;refresh('#topicChoice');break
         }
         case 'cancel':picked=-1;refresh(result.fullText?'.rateBoard':'.topicBoardHead');break
+        case 'direct':
+          if(local&&ui.openChoice&&!result.stale)await ui.openChoice(result,topic,selected(),edits[picked]?.trim()||selected().question)
+          break
         case 'continue':{
           const params=toResearch(selected(),edits[picked],refs,lookup)
           register(params.getAll('ref').map(d=>lookup.get(d)))

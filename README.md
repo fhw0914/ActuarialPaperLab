@@ -1,10 +1,26 @@
 # ActuarialLab · 精算论文工作台
 
-[网站首页](https://fhw0914.github.io/ActuarialPaperLab/) · [选题探索](https://fhw0914.github.io/ActuarialPaperLab/#ideas) · [研究写作](https://fhw0914.github.io/ActuarialPaperLab/#research) · [模拟审稿](https://fhw0914.github.io/ActuarialPaperLab/#review) · [四刊文库](https://fhw0914.github.io/ActuarialPaperLab/#library)
+[网站首页](https://fhw0914.github.io/ActuarialPaperLab/) · [选题与写作](https://fhw0914.github.io/ActuarialPaperLab/#ideas) · [模拟审稿](https://fhw0914.github.io/ActuarialPaperLab/#review) · [四刊文库](https://fhw0914.github.io/ActuarialPaperLab/#library) · [深度研究](https://fhw0914.github.io/ActuarialPaperLab/#research/advanced)
 
-## V14.0 多轮选题探索
+## V15.0 通读四刊，选定创新点后写作
 
-[本机开始探索](http://127.0.0.1:8773/#ideas) · [查看养老金三轮比较](https://fhw0914.github.io/ActuarialPaperLab/#ideas/pension) · [在本机核对示例原文](http://127.0.0.1:8773/#ideas/pension)
+[在本机输入研究方向](http://127.0.0.1:8773/#ideas) · [体验养老金案例](https://fhw0914.github.io/ActuarialPaperLab/#ideas/demo) · [打开已保存的工作](http://127.0.0.1:8773/#docs)
+
+1. **输入研究方向**。中文或英文均可，另可选最多三篇参照论文，或补充想改变的假设。「先看匹配题名」只使用目录，不消耗模型额度。
+2. **通读四刊**。点「通读四刊，寻找创新点」后，系统扩展检索词，分批筛选四刊候选题录，利用可得摘要或已有笔记整理模型、假设和研究成果。无需上传或下载 PDF。按期刊、资料类型、作者或模型筛选对照记录，可回看摘要并导出比较表。仅有题名的论文保留为线索。
+3. **选择创新点**。逐项对照已有研究、拟改变的条件、方法、验证思路与重合风险。证据不足时会提示补充研究条件。选择后可改题、改选期刊或返回比较，只有确认写作才会生成英文初稿。
+4. **预览与保存**。通读和写作可暂停，已完成的批次或章节会留在「我的工作」。预览后点「保存到我的工作」才会生成可编辑的稿件，可下载 Markdown、LaTeX 或本机排版的 PDF。实际引文以可支持相应论述的文献为限。请人工复核引文、创新程度、推导和证明。
+5. **自行送审**。从保存页面或「我的工作」进入模拟审稿，核对稿件、选择审稿人并确认。也可单独导入其他稿件。保存、打开审稿页和查看示例都不会自动发起审稿。
+
+公开版可浏览题录和既有示例。要使用个人 ChatGPT 额度，请在 Mac 上登录 Codex，双击 `ActuarialLab.command`，保持终端窗口开启。通读、写作和送审会按需将对应材料交给模型，检索范围越大，分批调用可能越多。只处理有权分享的内容。进度、稿件和报告保存在当前浏览器的本机站点，不会自动同步到 GitHub 或其他浏览器。请定期导出备份。
+
+本机按 ISSN 补充 Crossref 和 OpenAlex 历年题录，按 DOI 去重。首次建立索引需要联网，进度受数据库限流、元数据变更和摘要缺失影响。检索词在本机匹配，必要时向数据库查询公开 DOI。可选的 [RePEc 研究资料](https://ideas.repec.org/getdata.html) 仅在本机用于个人非商业研究。`.local/V15/survey/` 缓存及论文内容均不随网站发布。覆盖数以页面为准，不能据此保证穷尽文献或证明首创。养老金示例复用已有研究记录，不会重跑检索。
+
+专项测试可运行 `node scripts/survey-test.mjs`、`node scripts/survey-writing-test.mjs`、`node scripts/journey-test.mjs`、`python3 -B scripts/survey_test.py` 和 `python3 -B scripts/check_lab.py`。测试用模拟模型响应验证流程，不消耗账号额度。
+
+## V14.0 多轮选题探索（可选全文精读）
+
+[本机开始精读](http://127.0.0.1:8773/#ideas/deep) · [查看养老金三轮比较](https://fhw0914.github.io/ActuarialPaperLab/#ideas/pension) · [在本机核对示例原文](http://127.0.0.1:8773/#ideas/pension)
 
 1. 双击 `ActuarialLab.command`，输入研究思路，也可以指定最多三篇参照论文。首轮目标为 6、8、10 或 12 篇。点「开始多轮探索」才会使用本机已登录的 ChatGPT 账号。查看公开示例不会启动模型。
 2. 默认持续扩检，直到出现达标方向。也可以设置本次最多 1、3 或 5 轮。系统按研究问题、英文检索词及引文线索筛选论文，优先核对已有的参照全文并补充不同期刊的研究。自动获取失败时可导入有权使用的 PDF。

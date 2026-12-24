@@ -524,10 +524,10 @@ export function autopilot(ui){
         persist(state)
       }
     }
-    const top=`<div class="line pageHead"><div><h1>研究写作</h1><p>从精算问题出发，研读相关论文，核对理论增量，再撰写英文稿。</p></div>${ui.badge()}</div>`
+    const top=`<div class="line pageHead"><div><h1>深度研究</h1><p>从精算问题出发，研读相关论文，核对理论增量，再撰写英文稿。</p></div>${ui.badge()}</div>`
     if(id&&!state)return `<div class="wrap inner taskPage">${top}<p>本浏览器中没有该课题。</p><a href="#research" class="btn">新建研究</a></div>`
     if(id)return `<div class="wrap inner taskPage studio autoPage">${top}
-      <div class="line workNav"><a href="#research" class="textLink">${icon('arrow-left',16)} 新建研究</a><a href="#docs" class="textLink">全部记录</a></div>
+      <div class="line workNav"><a href="#research/advanced" class="textLink">${icon('arrow-left',16)} 新建深度研究</a>${button('surveyCurrent','用这个方向通读四刊，自选创新点','textLink')}<a href="#docs" class="textLink">全部记录</a></div>
       <div id="flowResult">${report()}</div></div>`
     const preset=handoff?handoff.get('topic').slice(0,600):''
     const prior=handoff?.get('prior')&&local?priorObjection(ui.projects.get(handoff.get('prior'))):null
@@ -595,6 +595,7 @@ export function autopilot(ui){
     if(!command)return
     if(command==='stop')return stopRun()
     if(running)return ui.toast('研究正在停止，请稍后重试。')
+    if(command==='surveyCurrent'&&state)return ui.navigate('ideas',new URLSearchParams({topic:state.direction||state.topic||''}).toString())
     if(command==='brainstorm'){
       const topic=$('#direction')?.value.trim()
       const query=new URLSearchParams({topic:topic||''})
@@ -611,7 +612,7 @@ export function autopilot(ui){
       $('#modal')?.close()
       return removeProject(command.slice(8)).catch(err=>ui.toast(err.message))
     }
-    if(command==='new')return ui.navigate('research','')
+    if(command==='new')return ui.navigate('research','advanced')
     if(command==='adjust'){
       const suggestion=state.critique?.nextTopic||(!state.assessment?.template&&state.assessment?.nextTopic)
       return ui.navigate('research',new URLSearchParams({topic:suggestion||state.direction||state.topic,
